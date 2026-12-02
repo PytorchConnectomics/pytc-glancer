@@ -119,10 +119,16 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 
 .side-panel { flex: 0 0 26rem; max-width: 100%; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: var(--panel); }
 .icon-rail { flex: 0 0 auto; display: flex; gap: .3rem; padding: .55rem; border-bottom: 1px solid var(--line); }
-.rail-button { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border: 1px solid transparent; border-radius: .6rem; background: transparent; color: var(--muted); cursor: pointer; transition: color .15s, background .15s, border-color .15s; }
-.rail-button:hover { color: var(--text); background: var(--panel-2); }
+.rail-button, .rail-toggle { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border: 1px solid transparent; border-radius: .6rem; background: transparent; color: var(--muted); cursor: pointer; transition: color .15s, background .15s, border-color .15s; }
+.rail-button:hover, .rail-toggle:hover { color: var(--text); background: var(--panel-2); }
 .rail-button.active { color: var(--cyan); background: var(--panel-2); border-color: var(--cyan-deep); }
 .panel-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 1.1rem 1.25rem 2rem; }
+.panel-body[hidden] { display: none; }
+.rail-toggle { margin-left: auto; }
+/* Collapsed, the panel shrinks to its rail standing upright beside the viewer. */
+.side-panel.collapsed { flex: 0 0 auto; }
+.side-panel.collapsed .icon-rail { flex: 1 1 auto; flex-direction: column; border-bottom: 0; }
+.side-panel.collapsed .rail-toggle { margin-left: 0; margin-top: auto; }
 .panel-heading { margin: 0 0 1rem; font-size: 1.05rem; letter-spacing: -.01em; }
 .panel-subheading { margin: 1.4rem 0 .5rem; color: var(--muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .1em; }
 .panel-note { margin: 0 0 1rem; color: var(--muted); font-size: .82rem; line-height: 1.5; }
@@ -202,6 +208,10 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
   .viewer-body { flex-direction: column; }
   .viewer-frame { height: 60vh; }
   .side-panel { flex: 1 1 auto; border-left: 0; border-top: 1px solid var(--line); }
+  /* Stacked, the rail stays a row and the viewer takes the room the body gave up. */
+  .viewer-body:has(.side-panel.collapsed) .viewer-frame { height: calc(100vh - 3.5rem - 3.7rem); }
+  .side-panel.collapsed .icon-rail { flex-direction: row; }
+  .side-panel.collapsed .rail-toggle { margin-left: auto; margin-top: 0; }
 }
 
 /* Axon classification: a length histogram over the same records the pie

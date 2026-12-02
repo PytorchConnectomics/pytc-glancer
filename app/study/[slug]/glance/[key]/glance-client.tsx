@@ -38,7 +38,9 @@ const GLYPHS: Record<string, ReactNode> = {
   config: <><path d="M4 6h9" /><path d="M17.5 6H20" /><circle cx="15.2" cy="6" r="2.1" /><path d="M4 12h3.3" /><path d="M11.8 12H20" /><circle cx="9.5" cy="12" r="2.1" /><path d="M4 18h9" /><path d="M17.5 18H20" /><circle cx="15.2" cy="18" r="2.1" /></>,
   figures: <><rect x="3" y="4.5" width="18" height="15" rx="2" /><circle cx="8.5" cy="10" r="1.6" /><path d="M4 17l4.8-4.8 4 4 3-2.6L20 17" /></>,
   semantic: <><path d="M12 3a9 9 0 1 0 9 9h-9z" /><path d="M14.4 2.6A9 9 0 0 1 21.4 9.6h-7z" /></>,
-  quality: <><circle cx="8.6" cy="9" r="4.2" /><circle cx="8.6" cy="9" r="1.2" /><path d="M12.4 10.9c2.4 1 3.9 2.8 4.6 5.4" /><path d="M21 13.2c-2.6.2-4.6 1.4-6 3.6" /><path d="M6 13.6c-.9 2-1.6 3.7-2 5.1" /></>
+  quality: <><circle cx="8.6" cy="9" r="4.2" /><circle cx="8.6" cy="9" r="1.2" /><path d="M12.4 10.9c2.4 1 3.9 2.8 4.6 5.4" /><path d="M21 13.2c-2.6.2-4.6 1.4-6 3.6" /><path d="M6 13.6c-.9 2-1.6 3.7-2 5.1" /></>,
+  collapse: <><rect x="3" y="4.5" width="18" height="15" rx="2" /><path d="M15 4.5v15" /><path d="M8 9.5l2.5 2.5L8 14.5" /></>,
+  expand: <><rect x="3" y="4.5" width="18" height="15" rx="2" /><path d="M15 4.5v15" /><path d="M10.5 9.5L8 12l2.5 2.5" /></>
 };
 
 /* Order is the order of work: see what the volume is made of, read and correct
@@ -56,6 +58,10 @@ const REPORT_TABS = new Set(["semantic", "figures", "quality"]);
 const REVIEW_TABS = new Set(["semantic", "quality"]);
 type TabId = (typeof TABS)[number]["id"];
 
+/* Collapsing is a reader's layout choice, not part of the glance, so it lives
+ * in this browser only and every glance opens with the same panel width. */
+const COLLAPSED_KEY = "pytc-glancer.panel-collapsed";
+
 function Icon({ name }: { name: string }) {
   return <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{GLYPHS[name]}</svg>;
 }
@@ -64,6 +70,7 @@ export default function GlanceClient({ slug, shortKey }: { slug: string; shortKe
   const [study, setStudy] = useState<Study | null>(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<TabId>("details");
+  const [collapsed, setCollapsed] = useState(false);
   const [report, setReport] = useState<ErrorReport | null>(null);
   const [reportError, setReportError] = useState("");
   const [reportLoading, setReportLoading] = useState(false);
@@ -83,6 +90,14 @@ export default function GlanceClient({ slug, shortKey }: { slug: string; shortKe
   const loadStudy = useCallback(async () => {
     setStudy(await read<Study>(await fetch(`/api/studies/${encodeURIComponent(slug)}?include_archived=1`, { cache: "no-store" })));
   }, [slug]);
+
+  // Read after mount so the server render and the first client render agree.
+  useEffect(() => { try { setCollapsed(localStorage.getItem(COLLAPSED_KEY) === "1"); } catch { /* storage blocked */ } }, []);
+  function toggleCollapsed() {
+    const next = !collapsed;
+    setCollapsed(next);
+    try { localStorage.setItem(COLLAPSED_KEY, next ? "1" : "0"); } catch { /* storage blocked */ }
+  }
 
   useEffect(() => {
     void loadStudy().catch((value) => setError(value instanceof Error ? value.message : String(value)));
@@ -238,16 +253,22 @@ export default function GlanceClient({ slug, shortKey }: { slug: string; shortKe
           : <div className="empty-panel"><p>{error ? "Glance unavailable" : glance && !baseState ? "This glance's stored state is not readable." : "Loading viewer…"}</p></div>}
       </section>
 
-      <aside className="side-panel" aria-label="Glance tools">
+      {/* Collapsing keeps the aside mounted and only hides its body, so the
+        * frame beside it is never remounted and the viewer keeps its place. */}
+      <aside className={`side-panel ${collapsed ? "collapsed" : ""}`} aria-label="Glance tools">
         <nav className="icon-rail" aria-label="Panel sections">
-          {TABS.map((entry) => <button key={entry.id} type="button" className={`rail-button ${tab === entry.id ? "active" : ""}`}
-            aria-pressed={tab === entry.id} title={entry.label}
-            onClick={() => { if (REVIEW_TABS.has(tab) && tab !== entry.id) setSelected(null); setTab(entry.id); }}>
+          {TABS.map((entry) => <button key={entry.id} type="button" className={`rail-button ${!collapsed && tab === entry.id ? "active" : ""}`}
+            aria-pressed={!collapsed && tab === entry.id} title={entry.label}
+            onClick={() => { if (REVIEW_TABS.has(tab) && tab !== entry.id) setSelected(null); setTab(entry.id); if (collapsed) toggleCollapsed(); }}>
             <Icon name={entry.id} /><span className="sr-only">{entry.label}</span>
           </button>)}
+          <button type="button" className="rail-toggle" aria-expanded={!collapsed} aria-controls="glance-panel-body"
+            title={collapsed ? "Expand panel" : "Collapse panel"} onClick={toggleCollapsed}>
+            <Icon name={collapsed ? "expand" : "collapse"} /><span className="sr-only">{collapsed ? "Expand panel" : "Collapse panel"}</span>
+          </button>
         </nav>
 
-        <div className="panel-body">
+        <div className="panel-body" id="glance-panel-body" hidden={collapsed}>
           <h2 className="panel-heading">{TABS.find((entry) => entry.id === tab)?.label}</h2>
 
           {gate && <p className="panel-note" role="status">{gate === "refresh_failed" ? "Reload needed" : "Wait — the page is updating"}

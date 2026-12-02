@@ -353,3 +353,51 @@ test("rejection updates pie and stepper once, survives refreshed state, and rest
     assert.equal(gets, 3);
   } finally { await act(async () => root.unmount()); globalThis.fetch = original; dom.window.close(); }
 });
+
+test("the tool panel collapses to its rail and a rail icon reopens it, without reloading the viewer", async () => {
+  const dom = new JSDOM("<!doctype html><html><body><div id=app></div></body></html>", { url: "https://mind.example/study/fixture-study/glance/key" });
+  for (const [name, value] of Object.entries({ window: dom.window, document: dom.window.document, navigator: dom.window.navigator, HTMLElement: dom.window.HTMLElement, Event: dom.window.Event, MouseEvent: dom.window.MouseEvent, localStorage: dom.window.localStorage })) {
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  }
+  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "https://mind.example");
+    if (url.pathname === "/api/studies/fixture-study") return Response.json(study);
+    throw new Error(`Unexpected fetch: ${url.pathname}`);
+  }) as typeof fetch;
+  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const body = () => document.querySelector<HTMLElement>("#glance-panel-body")!;
+  const toggle = () => document.querySelector<HTMLButtonElement>(".rail-toggle")!;
+
+  const root = createRoot(document.querySelector("#app")!);
+  await act(async () => { root.render(createElement(GlanceClient, { slug: "fixture-study", shortKey: "key" })); });
+  await settle();
+  const frame = document.querySelector("iframe");
+  assert.equal(body().hidden, false);
+  assert.equal(toggle().getAttribute("aria-expanded"), "true");
+
+  await act(async () => { click(dom, toggle()); });
+  assert.ok(document.querySelector(".side-panel")!.classList.contains("collapsed"));
+  assert.equal(body().hidden, true);
+  assert.equal(toggle().getAttribute("title"), "Expand panel");
+  assert.equal(document.querySelectorAll(".rail-button.active").length, 0);
+  assert.equal(localStorage.getItem("pytc-glancer.panel-collapsed"), "1");
+  // The frame is the same element: collapsing does not reload Neuroglancer.
+  assert.equal(document.querySelector("iframe"), frame);
+
+  // A rail icon opens the panel straight to its section.
+  await act(async () => { click(dom, rail("Saved state")); });
+  await settle();
+  assert.equal(body().hidden, false);
+  assert.equal(document.querySelector(".panel-heading")?.textContent, "Saved state");
+  assert.equal(localStorage.getItem("pytc-glancer.panel-collapsed"), "0");
+  await act(async () => { root.unmount(); });
+
+  // The choice carries over to the next glance opened in this browser.
+  localStorage.setItem("pytc-glancer.panel-collapsed", "1");
+  const again = createRoot(document.querySelector("#app")!);
+  await act(async () => { again.render(createElement(GlanceClient, { slug: "fixture-study", shortKey: "key" })); });
+  await settle();
+  assert.equal(body().hidden, true);
+  await act(async () => { again.unmount(); });
+});
