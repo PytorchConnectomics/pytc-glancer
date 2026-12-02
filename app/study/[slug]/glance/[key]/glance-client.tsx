@@ -10,6 +10,7 @@ import { mergeEdits } from "../../../../../lib/edits";
 import EditStatusLine from "./edit-status";
 import { emptyReview, type GlanceReview } from "../../../../../lib/review";
 import { readJson as read } from "../../../../../lib/read-response";
+import { centroidPosition } from "../../../../../lib/position";
 
 interface Glance { id: string; short_key: string; short_name: string | null; title: string | null; url_base: string; state: string; source_path: string | null; position: number; archived_at: number | null; created_at: number; updated_at: number; shareable_link: string; }
 interface Study { id: string; title: string; slug: string; description: string | null; archived_at: number | null; glances: Glance[]; }
@@ -196,15 +197,10 @@ export default function GlanceClient({ slug, shortKey }: { slug: string; shortKe
   const segmentationName = (baseState?.layers ?? [])[segmentationIndex]?.name ?? null;
   const [reviewClass, setReviewClass] = useState<string | null>(null);
 
-  /* A centroid arrives in microns, but Neuroglancer's `position` counts voxels
-   * of the state's own dimensions, which are metres per voxel in z, y, x
-   * order -- the same order the catalog reports a centroid in. */
+  /* The centroid is z, y, x microns; the state may order its dimensions x, y, z. */
   function positionFor(centroid: [number, number, number] | null | undefined) {
-    const dimensions = baseState?.dimensions as Record<string, [number, string]> | undefined;
-    if (!centroid || !dimensions) return null;
-    const scales = ["z", "y", "x"].map((axis) => dimensions[axis]?.[0]);
-    if (scales.some((scale) => typeof scale !== "number" || !scale)) return null;
-    return centroid.map((micron, axis) => (micron * 1e-6) / (scales[axis] as number));
+    return centroidPosition(baseState?.dimensions as Record<string, [number, string]> | undefined, centroid,
+      baseState?.position as number[] | undefined);
   }
 
   /* Neuroglancer is cross-origin, so the panel cannot drive a live viewer; it
