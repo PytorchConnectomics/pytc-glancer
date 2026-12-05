@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
 import GlanceClient from "../app/study/[slug]/glance/[key]/glance-client";
-import { logBins } from "../app/study/[slug]/glance/[key]/results-panel";
+import ResultsPanel, { logBins } from "../app/study/[slug]/glance/[key]/results-panel";
 import { emptyReview } from "../lib/review";
 
 const state = {
@@ -21,7 +22,7 @@ const study = {
     state: JSON.stringify(state), source_path: null, position: 1, archived_at: null, created_at: 1, updated_at: 2, shareable_link: "https://x/ng/key" }]
 };
 const seg = (id: string, voxels: number, length: number | null) =>
-  ({ id, voxels, volume_um3: voxels / 1000, centroid_um: [1, 2, 3], radius_um: null, length_um: length, margin: null, quality: null });
+  ({ id, voxels, volume_um3: voxels / 1000, centroid_um: [1, 2, 3] as [number, number, number], radius_um: null, length_um: length, margin: null, quality: null });
 const report = {
   dataset: "sample", generated_at: "2026-10-27", segmentation: "proofread", voxel_volume_um3: 1e-3, notes: null, total_voxels: 0,
   classes: [
@@ -42,6 +43,12 @@ function shownSegments() {
   const src = document.querySelector("iframe")?.getAttribute("src") ?? "";
   return (JSON.parse(decodeURIComponent(src.split("#!")[1] ?? "{}")) as typeof state).layers[2].segments;
 }
+
+test("results panel renders every class when the chart folds a long tail", () => {
+  const classes = Array.from({ length: 18 }, (_, i) => ({ ...report.classes[2], id: `class_${i}`, label: `Class ${i}` }));
+  const html = renderToStaticMarkup(createElement(ResultsPanel, { report: { ...report, classes }, view: "classes", onSelect: () => {} }));
+  assert.match(html, /Class 17/);
+});
 
 test("log bins: at most ten, round edges, every positive value in exactly one", () => {
   const values = Array.from({ length: 500 }, (_, index) => 0.0003 * 1.03 ** index);   // 0.0003 .. ~800, over six decades

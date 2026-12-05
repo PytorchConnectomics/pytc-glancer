@@ -94,7 +94,7 @@ export default function ResultsPanel({ report, view, onSelect, layout = "", onLa
   /* Colour follows the class in report order, as in the other charts; empty
    * classes keep their slot so a neighbour's colour does not shift. */
   const colours = useMemo(() => new Map(buildSlices(report.classes.map((entry) => ({ id: entry.id, label: entry.label, value: Math.max(entry.voxels, 1), members: [entry] })))
-    .map((slice) => [slice.id, volumeOnly(report.classes.find((entry) => entry.id === slice.id)!) ? VOLUME_ONLY_GREY : slice.color])), [report]);
+    .flatMap((slice) => slice.members.map((entry) => [entry.id, volumeOnly(entry) ? VOLUME_ONLY_GREY : slice.color] as const))), [report]);
   /* The pie draws volume share; colours come from the map above so the pie and
    * the class list agree, and an empty class draws no slice but keeps its row. */
   const slices = useMemo(() => {
