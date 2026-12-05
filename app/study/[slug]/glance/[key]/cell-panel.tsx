@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Histogram, Legend, OTHER_COLOR, Pie, buildSlices, decimals, histogram, integers, percents, shareAndCount } from "./chart";
 import { orderSegments, type Ordering } from "./proofread-panel";
-import type { CellCategoryId, CellVerdictId, GlanceReview } from "../../../../../lib/review";
+import { pipelineQuality, qualityOf, type CellCategoryId, type CellVerdictId, type GlanceReview } from "../../../../../lib/review";
 import { REVIEW_ORDER, inOrder } from "../../../../../lib/structures";
 import type { ErrorReport, ReportSegment, Selection } from "./report-panel";
 import { usePipeline, type MergeOutcome } from "../../../../../lib/edits";
@@ -13,6 +13,7 @@ import { MAX_GROUP_SIZE, clampGroupSize } from "./paging";
 
 export { DEFAULT_GROUP_SIZE, MAX_GROUP_SIZE, clampGroupSize } from "./paging";
 export { parseIds, viewerSegments } from "./ids";
+export { pipelineQuality, qualityOf } from "../../../../../lib/review";
 
 /* The structures quality control is done over: the app's own vocabulary,
  * declared in lib/structures.ts, and the same five semantic classes the report
@@ -53,30 +54,6 @@ const ORDERINGS: Array<{ id: Ordering; label: string }> = [
 
 const BARE: Omit<ReportSegment, "id"> = { voxels: null, volume_um3: null, centroid_um: null, radius_um: null, length_um: null, margin: null, quality: null };
 
-/** What the pipeline's own class says about a segment's quality.
- *
- * The fallback for a report whose records carry no `quality` of their own,
- * which only morphology-class reports do. The axon screen splits candidates
- * into good, broken, and suspicious, which is a completeness call; any other
- * class name says nothing about it.
- * A broken candidate is a false split specifically -- the object stops inside
- * the volume and continues under another id. Nothing upstream screens for
- * merges, so `false_merge` is only ever a reader's call, never a starting
- * value; a good_axon_candidate has not been checked for merges either. */
-export function pipelineQuality(classId: string | null, label = ""): CellVerdictId {
-  const name = `${classId ?? ""} ${label}`;
-  if (/good|complete|intact/i.test(name) && !/incomplete/i.test(name)) return "complete";
-  if (/broken|incomplete|truncat|split/i.test(name)) return "false_split";
-  return "unknown";
-}
-
-/** An explicit call in the effective category wins; otherwise the latest
- * call follows the object across pipeline drift and human moves. */
-export function qualityOf(review: GlanceReview, id: string, category: CellCategoryId) {
-  if (review.cell_review[category]?.[id]) return { ...review.cell_review[category][id], storedUnder: category };
-  const candidates = CATEGORIES.flatMap(({ id: storedUnder }) => review.cell_review[storedUnder][id] ? [{ ...review.cell_review[storedUnder][id], storedUnder }] : []);
-  return candidates.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))[0] ?? null;
-}
 export function clearQualityIds(review: GlanceReview, ids: string[]): GlanceReview {
   const cell_review = { ...review.cell_review };
   for (const { id: category } of CATEGORIES) {

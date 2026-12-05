@@ -1,3 +1,6 @@
+import { resolveViews, viewHash, viewInputs, frameCurrent, validateUserView, canonical as viewCanonical } from "./views";
+import { STRUCTURES } from "./structures";
+import { parseGallery, validateSheet, isStale, MAX_GALLERY_BYTES } from "./gallery";
 import { mergeEdits, summarizeEdits, deriveEdits, compareViews } from "./edits";
 import { summarizeReport, summarizeReview, summaryJson, type HistoryState } from "./history";
 import type { Actor } from "./accounts";
@@ -18,6 +21,7 @@ interface StudyRow {
   title: string;
   slug: string;
   description: string | null;
+  folder: string | null;
   archived_at: number | null;
   created_at: number;
   updated_at: number;
@@ -42,7 +46,21 @@ function textField(value: unknown, name: string, max: number, required = false) 
   return trimmed;
 }
 
-async function insertStudy(db: D1Database, actor: Actor, id: string, title: string, description: string | null, now: number) {
+/* A folder is a "/"-separated path; blank segments and stray spaces around the
+ * separators are dropped, so "liconn / ASLM/" and "liconn/ASLM" file together.
+ * Spaces inside a name become "_": the path is also the folder page's URL
+ * (/liconn_ASLM), so a name never needs escaping. An empty path, or null, files
+ * the study at the top level. */
+function folderField(value: unknown) {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== "string") throw new Error("folder must be a string or null.");
+  const path = value.split("/").map((part) => part.trim().replace(/\s+/g, "_")).filter(Boolean).join("/");
+  if (path.length > 200) throw new Error("folder must be at most 200 characters.");
+  return path || null;
+}
+
+async function insertStudy(db: D1Database, actor: Actor, id: string, title: string, description: string | null, folder: string | null, now: number) {
   const base = kebab(title).slice(0, 52);
   const fallback = `study-${id.replace(/-/g, "").slice(0, 8)}`;
   function* candidates() {
@@ -55,7 +73,7 @@ async function insertStudy(db: D1Database, actor: Actor, id: string, title: stri
   for (const slug of candidates()) {
     if (!slug || slug.length > 60) throw new Error("Internal slug invariant failed.");
     try {
-      await db.prepare("INSERT INTO studies (id,account_id,title,slug,description,archived_at,created_at,updated_at) VALUES (?,?,?,?,?,NULL,?,?)").bind(id, actor.id, title, slug, description, now, now).run();
+      await db.prepare("INSERT INTO studies (id,account_id,title,slug,description,folder,archived_at,created_at,updated_at) VALUES (?,?,?,?,?,?,NULL,?,?)").bind(id, actor.id, title, slug, description, folder, now, now).run();
       return slug;
     } catch (error) {
       if (!String(error).includes("UNIQUE constraint failed")) throw error;
@@ -83,13 +101,14 @@ async function listStudies(request: Request, db: D1Database, actor: Actor) {
 async function createStudy(request: Request, db: D1Database, actor: Actor) {
   try {
     const body = await bodyObject(request);
-    rejectUnknown(body, ["title", "description"]);
+    rejectUnknown(body, ["title", "description", "folder"]);
     const title = textField(body.title, "title", 200, true)!;
     const description = textField(body.description, "description", 2000) ?? null;
+    const folder = folderField(body.folder) ?? null;
     const id = crypto.randomUUID();
     const now = Date.now();
-    const slug = await insertStudy(db, actor, id, title, description, now);
-    return json({ id, account_id: actor.id, title, slug, description, archived_at: null, created_at: now, updated_at: now, glance_count: 0 }, 201);
+    const slug = await insertStudy(db, actor, id, title, description, folder, now);
+    return json({ id, account_id: actor.id, title, slug, description, folder, archived_at: null, created_at: now, updated_at: now, glance_count: 0 }, 201);
   } catch (error) {
     if (String(error).includes("UNIQUE constraint failed")) return failure("conflict", "That study already exists.", 409);
     return failure("invalid_request", error instanceof Error ? error.message : String(error), 422);
@@ -111,16 +130,17 @@ async function patchStudy(request: Request, db: D1Database, actor: Actor, identi
   if (!study) return failure("not_found", "No such study.", 404);
   try {
     const body = await bodyObject(request);
-    rejectUnknown(body, ["title", "description", "archived"]);
+    rejectUnknown(body, ["title", "description", "folder", "archived"]);
     if (!Object.keys(body).length) throw new Error("At least one field is required.");
     if (study.archived_at !== null && !(Object.keys(body).length === 1 && body.archived === false)) return failure("archived", "Unarchive the study before changing it.", 410);
     const title = body.title === undefined ? study.title : textField(body.title, "title", 200, true)!;
     const description = body.description === undefined ? study.description : textField(body.description, "description", 2000) ?? null;
+    const folder = body.folder === undefined ? study.folder : folderField(body.folder)!;
     if (body.archived !== undefined && typeof body.archived !== "boolean") throw new Error("archived must be a boolean.");
     const archivedAt = body.archived === true ? Date.now() : body.archived === false ? null : study.archived_at;
     const now = Date.now();
-    await db.prepare("UPDATE studies SET title=?, description=?, archived_at=?, updated_at=? WHERE id=?").bind(title, description, archivedAt, now, study.id).run();
-    return json({ ...study, title, description, archived_at: archivedAt, updated_at: now });
+    await db.prepare("UPDATE studies SET title=?, description=?, folder=?, archived_at=?, updated_at=? WHERE id=?").bind(title, description, folder, archivedAt, now, study.id).run();
+    return json({ ...study, title, description, folder, archived_at: archivedAt, updated_at: now });
   } catch (error) { return failure("invalid_request", error instanceof Error ? error.message : String(error), 422); }
 }
 
@@ -410,8 +430,8 @@ async function putGlanceReview(request: Request, db: D1Database, actor: Actor, k
 /* Every report, review, and history route resolves ownership before looking at
  * stored bodies or points. A foreign key has the same answer as a missing one. */
 async function resolveGlance(db: D1Database, actor: Actor, key: string) {
-  return db.prepare("SELECT g.id, g.state, s.archived_at AS study_archived_at FROM glances g JOIN studies s ON s.id = g.study_id WHERE g.short_key = ? AND s.account_id = ?")
-    .bind(key, actor.id).first<{ id: string; state: string; study_archived_at: number | null }>();
+  return db.prepare("SELECT g.id, g.state, g.updated_at, s.archived_at AS study_archived_at FROM glances g JOIN studies s ON s.id = g.study_id WHERE g.short_key = ? AND s.account_id = ?")
+    .bind(key, actor.id).first<{ id: string; state: string; updated_at: number; study_archived_at: number | null }>();
 }
 
 function currentWrite(db: D1Database, glance: string, kind: "report" | "review", body: string | null, now: number) {
@@ -665,12 +685,228 @@ function segment(value: string) {
   try { return decodeURIComponent(value); } catch { return value; }
 }
 
+async function galleryIndex(db: D1Database, actor: Actor) {
+  const rows = await db.prepare(`SELECT s.slug, s.title AS study_title, s.folder, g.short_key, g.title AS glance_title, g.short_name, g.url_base, g.state, g.updated_at AS glance_updated_at,
+    r.updated_at AS report_updated_at, v.updated_at AS review_updated_at, a.manifest, a.revision,
+    (SELECT json_object('segmentation',f.segmentation,'camera',json(f.camera),'camera_hash',f.camera_hash,'stats',json(f.stats),'report_updated_at',f.report_updated_at,'review_updated_at',f.review_updated_at,'glance_updated_at',f.glance_updated_at,'updated_at',f.updated_at) FROM glance_view_frames f WHERE f.glance_id=g.id) AS frame_json,
+    (SELECT json_group_array(json_object('id',x.id,'name',x.name,'caption',x.caption,'updated_at',x.updated_at)) FROM (SELECT * FROM glance_views WHERE glance_id=g.id AND archived_at IS NULL ORDER BY position,created_at,id) x) AS views_json,
+    (SELECT json_group_array(json_object('view_id',x.view_id,'revision',x.revision,'inputs',x.inputs,'width',x.width,'height',x.height,'missing_meshes',json(COALESCE(x.missing_meshes,'[]')))) FROM glance_view_shots x WHERE x.glance_id=g.id) AS shots_json,
+    (SELECT summary FROM glance_versions WHERE glance_id=g.id AND kind='report' AND present=1 ORDER BY id DESC LIMIT 1) AS report_summary
+    FROM glances g JOIN studies s ON s.id = g.study_id JOIN glance_reviews v ON v.glance_id = g.id
+    LEFT JOIN glance_reports r ON r.glance_id = g.id LEFT JOIN glance_galleries a ON a.glance_id = g.id
+    WHERE s.account_id = ? AND s.archived_at IS NULL AND g.archived_at IS NULL ORDER BY s.folder, s.title, g.position, g.short_key`).bind(actor.id).all<any>();
+  const entries = rows.results.map(row => {
+    const gallery = row.manifest ? { ...parseGallery(row.manifest), revision: row.revision } : null;
+    const stamps = {report_updated_at:row.report_updated_at,review_updated_at:row.review_updated_at,glance_updated_at:row.glance_updated_at};
+    const frame = row.frame_json ? JSON.parse(row.frame_json) : null;
+    if(frame) frame.current=frameCurrent(frame,stamps);
+    const shots = JSON.parse(row.shots_json || '[]');
+    let classes:any[]=[];
+    if(frame) classes=frame.stats.classes.filter((c:any)=>c.objects>0).map((c:any)=>({id:`class:${c.id}`,class_id:c.id,kind:'class',name:c.label,caption:c.objects<=20?`all ${c.objects}`:`20 largest of ${c.objects.toLocaleString('en-US')}`}));
+    else if(row.report_updated_at != null && row.report_summary) {
+      const summary=JSON.parse(row.report_summary);
+      classes=(summary?.classes || []).filter((c:any)=>(c.labels||0)>0 || c.voxels>0).map((c:any)=>({id:`class:${c.id}`,class_id:c.id,kind:'class',name:STRUCTURES.find(s=>s.id===c.id || s.from.includes(c.id))?.review || c.id.replace(/[_-]+/g,' ').replace(/\b\w/g,(v:string)=>v.toUpperCase()),caption:'pipeline',provisional:true}));
+    }
+    const views=[...classes,...JSON.parse(row.views_json||'[]').map((v:any)=>({...v,kind:'user'}))].map((view:any)=>{
+      const inputs=viewInputs(view.kind,stamps,frame,view.updated_at), s=shots.find((x:any)=>x.view_id===view.id);
+      const shot=s?{revision:s.revision,width:s.width,height:s.height,inputs:s.inputs,missing_meshes:s.missing_meshes}:null;
+      const {updated_at,...rest}=view; return {...rest,inputs,shot,current:!!s && !!frame?.current && s.inputs===inputs};
+    });
+    const entry = { study: {slug: row.slug, title: row.study_title, folder: row.folder}, glance: {key: row.short_key, title: row.glance_title ?? row.short_name ?? row.short_key, url_base: row.url_base, state: JSON.parse(row.state)}, report_updated_at: row.report_updated_at, review_updated_at: row.review_updated_at, gallery,frame,views };
+    return {...entry, stale: isStale(entry)};
+  });
+  return json({entries}, 200, {"Cache-Control": "no-store"});
+}
+async function putGallery(request: Request, db: D1Database, actor: Actor, key: string) {
+  const glance = await resolveGlance(db, actor, key);
+  if (!glance) return failure("not_found", "No such glance.", 404);
+  if (glance.study_archived_at !== null) return failure("archived", "Unarchive the study before uploading a gallery.", 410);
+  const current = await db.prepare(`SELECT (SELECT updated_at FROM glance_reports WHERE glance_id = ?) AS report_at, (SELECT updated_at FROM glance_reviews WHERE glance_id = ?) AS review_at, (SELECT body FROM glance_reports WHERE glance_id = ?) AS report_body`).bind(glance.id, glance.id, glance.id).first<{report_at: number|null; review_at: number|null; report_body: string|null}>();
+  if (current?.review_at == null) return failure("not_proofread", "This glance has no review.", 409);
+  if (current?.report_at == null) return failure("no_report", "This glance has no stored report.", 409);
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).length > MAX_REPORT_BYTES) return failure("invalid_gallery", "Gallery request exceeds size limit.", 400);
+  let manifest: ReturnType<typeof parseGallery>, checked: Array<{id:string; encoded:string; bytes:number; mime:string; width:number; height:number}>;
+  try {
+    const input = JSON.parse(raw); if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Body must be an object.");
+    manifest = parseGallery(input.manifest);
+    const report = JSON.parse(await unpackBody(current.report_body!));
+    if (typeof report?.segmentation !== "string" || report.segmentation.trim() !== manifest.segmentation) throw new Error("Gallery segmentation must match the stored report.");
+    const sheets = input.sheets;
+    if (!sheets || typeof sheets !== "object" || Array.isArray(sheets)) throw new Error("sheets must be an object.");
+    const expected = manifest.classes.filter(c => c.tiles_rendered > 0);
+    if (Object.keys(sheets).length !== expected.length || Object.keys(sheets).some(k => !expected.some(c => c.id === k))) throw new Error("Sheets must match classes with tiles.");
+    let total = 0;
+    checked = expected.map(c => {
+      const encoded = sheets[c.id];
+      if (typeof encoded !== "string" || encoded.length > 1_333_336 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) throw new Error(`Invalid base64 sheet ${c.id}.`);
+      const binary = atob(encoded); const bytes = Uint8Array.from(binary, ch => ch.charCodeAt(0)); total += bytes.length;
+      const image = validateSheet(bytes, {width: manifest.columns * manifest.tile_px, height: c.rows * manifest.tile_px});
+      return {id:c.id, encoded, bytes:bytes.length, ...image};
+    });
+    if (total > MAX_GALLERY_BYTES) throw new Error("Gallery sheets exceed size limit.");
+  } catch (error) { return failure("invalid_gallery", error instanceof Error ? error.message : String(error), 400); }
+    const now = Date.now(), revision = crypto.randomUUID();
+    await db.batch([
+      db.prepare(`INSERT INTO glance_galleries (glance_id,revision,manifest,created_at,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(glance_id) DO UPDATE SET revision=excluded.revision,manifest=excluded.manifest,updated_at=excluded.updated_at`).bind(glance.id,revision,JSON.stringify(manifest),now,now),
+      db.prepare("DELETE FROM glance_gallery_sheets WHERE glance_id = ?").bind(glance.id),
+      ...checked.map(c => db.prepare(`INSERT INTO glance_gallery_sheets (glance_id,class_id,revision,mime,body,bytes,width,height,updated_at) VALUES (?,?,?,?,?,?,?,?,?)`).bind(glance.id,c.id,revision,c.mime,c.encoded,c.bytes,c.width,c.height,now))
+    ]);
+    return json({revision}, 200, {"Cache-Control":"no-store"});
+}
+async function gallerySheet(request: Request, db: D1Database, actor: Actor, key: string, classId: string) {
+  const revision = new URL(request.url).searchParams.get("rev");
+  if (!revision) return failure("invalid_request", "A revision is required.", 400);
+  const glance = await resolveGlance(db, actor, key); if (!glance) return failure("not_found", "No such glance.", 404);
+  // The current revision and sheet must be observed in one SQLite statement.
+  const row = await db.prepare(`SELECT g.revision AS current, s.mime, s.body FROM glance_galleries g LEFT JOIN glance_gallery_sheets s ON s.glance_id = g.glance_id AND s.class_id = ? AND s.revision = g.revision WHERE g.glance_id = ?`).bind(classId,glance.id).first<{current:string; mime:string|null; body:string|null}>();
+  if (!row) return failure("no_gallery", "No gallery has been rendered.", 404);
+  if (revision !== row.current) return failure("stale_revision", "Gallery has changed.", 409);
+  if (!row.body || !row.mime) return failure("no_sheet", "No sheet for this class.", 404);
+  const body = Uint8Array.from(atob(row.body), ch => ch.charCodeAt(0));
+  return new Response(body, {headers:{"Content-Type":row.mime,"X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Cache-Control":"private, max-age=31536000, immutable","CDN-Cache-Control":"no-store"}});
+}
+
+type ViewContext = { glance: NonNullable<Awaited<ReturnType<typeof resolveGlance>>>; stamps: {report_updated_at:number|null; review_updated_at:number|null; glance_updated_at:number}; frame:any; users:any[]; shots:any[]; report:any };
+async function viewContext(db:D1Database, config:AppConfig, actor:Actor, key:string): Promise<ViewContext|null> {
+  const glance = await resolveGlance(db, actor, key); if (!glance) return null;
+  const stamps = await db.prepare(`SELECT (SELECT updated_at FROM glance_reports WHERE glance_id=?) AS report_updated_at, (SELECT updated_at FROM glance_reviews WHERE glance_id=?) AS review_updated_at, updated_at AS glance_updated_at FROM glances WHERE id=?`).bind(glance.id,glance.id,glance.id).first<any>();
+  const fr = await db.prepare('SELECT * FROM glance_view_frames WHERE glance_id=?').bind(glance.id).first<any>();
+  const frame = fr ? {...fr,camera:JSON.parse(fr.camera),stats:JSON.parse(fr.stats)} : null;
+  const users = (await db.prepare('SELECT * FROM glance_views WHERE glance_id=? AND archived_at IS NULL ORDER BY position,created_at,id').bind(glance.id).all<any>()).results;
+  const shots = (await db.prepare('SELECT view_id,revision,hash,inputs,missing_meshes,width,height FROM glance_view_shots WHERE glance_id=?').bind(glance.id).all<any>()).results;
+  const stored = await storedReport(db, config, actor, key);
+  const report = stored ? await reportOverlay(db, glance.id, stored, false) : null;
+  return {glance,stamps,frame,users,shots,report};
+}
+async function viewResponse(ctx:ViewContext, camera?:any) {
+  const frame = camera ? {...ctx.frame,camera,camera_hash:await viewHash(camera)} : ctx.frame;
+  const views = await resolveViews({glanceState:JSON.parse(ctx.glance.state),report:ctx.report,frame,userViews:ctx.users});
+  const ready = frameCurrent(frame,ctx.stamps);
+  for (const view of views) {
+    const inputs = viewInputs(view.kind,ctx.stamps,frame,view.updated_at);
+    const shot = ctx.shots.find(s => s.view_id === view.id);
+    view.inputs = inputs;
+    view.shot = shot ? {revision:shot.revision,width:shot.width,height:shot.height,inputs:shot.inputs,missing_meshes:JSON.parse(shot.missing_meshes || '[]')} : null;
+    view.current = !!shot && ready && shot.inputs === inputs;
+    delete view.updated_at;
+  }
+  return {views,frame:frame ? {...frame,current:ready} : null,...ctx.stamps,glance_state:JSON.parse(ctx.glance.state)};
+}
+function cameraCheck(camera:any, state:any) {
+  if (!camera || !Array.isArray(camera.position) || camera.position.length !== state.position?.length || camera.position.some((v:any)=>typeof v!=='number'||!Number.isFinite(v))) throw new Error('Invalid camera position.');
+  if (!Array.isArray(camera.projectionOrientation) || camera.projectionOrientation.length!==4 || camera.projectionOrientation.some((v:any)=>typeof v!=='number'||!Number.isFinite(v)) || Math.abs(Math.hypot(...camera.projectionOrientation)-1)>1e-6) throw new Error('Invalid camera orientation.');
+  if (typeof camera.projectionScale!=='number' || !Number.isFinite(camera.projectionScale) || camera.projectionScale<=0) throw new Error('Invalid camera scale.');
+  return {position:camera.position,projectionOrientation:camera.projectionOrientation,projectionScale:camera.projectionScale};
+}
+function statsCheck(stats:any) {
+  const num=(v:any)=>typeof v==='number' && Number.isFinite(v) && v>=0;
+  if (!stats || !num(stats.total_voxels) || !num(stats.total_objects) || !Array.isArray(stats.classes) || stats.classes.length>32) throw new Error('Invalid stats.');
+  const seen=new Set();
+  for(const c of stats.classes) { if(!c || typeof c.id!=='string' || !c.id || c.id.length>64 || seen.has(c.id) || typeof c.label!=='string' || !num(c.objects) || !Number.isSafeInteger(c.objects) || !num(c.voxels) || (c.volume_um3!==null && !num(c.volume_um3))) throw new Error('Invalid class stats.'); seen.add(c.id); }
+  return stats;
+}
+async function viewsRoute(request:Request, db:D1Database, config:AppConfig, actor:Actor, key:string, tail:string[]) {
+  const ctx = await viewContext(db,config,actor,key); if (!ctx) return failure('not_found','No such glance.',404);
+  const {glance,stamps} = ctx;
+  if (request.method==='GET' && tail.length===0) return json(await viewResponse(ctx),200,{'Cache-Control':'no-store'});
+  if (request.method==='GET' && tail.length===2 && tail[1]==='shot') {
+    const rev = new URL(request.url).searchParams.get('rev'); if(!rev) return failure('invalid_request','A revision is required.',400);
+    const listed = (await viewResponse(ctx)).views.some((view:any) => view.id === tail[0]);
+    if (!listed) return failure('no_shot','No screenshot.',404);
+    const row = await db.prepare('SELECT revision,mime,body FROM glance_view_shots WHERE glance_id=? AND view_id=?').bind(glance.id,tail[0]).first<any>();
+    if(!row) return failure('no_shot','No screenshot.',404); if(row.revision!==rev) return failure('stale_revision','Screenshot has changed.',409);
+    return new Response(Uint8Array.from(atob(row.body),c=>c.charCodeAt(0)),{headers:{'Content-Type':row.mime,'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'",'Cache-Control':'private, max-age=31536000, immutable','CDN-Cache-Control':'no-store'}});
+  }
+  if (glance.study_archived_at!==null && !(request.method==='POST' && tail[0]==='preview')) return failure('archived','Unarchive the study before changing views.',410);
+  let body:any;
+  try { const raw = await request.text(); if (new TextEncoder().encode(raw).length > 1_500_000) throw new Error('View request exceeds size limit.'); body = JSON.parse(raw); if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Body must be an object.'); } catch(e) { return failure('invalid_request',String(e),400); }
+  if (request.method==='POST' && tail.length===1 && tail[0]==='preview') {
+    try { return json(await viewResponse(ctx,cameraCheck(body.camera,JSON.parse(glance.state))),200,{'Cache-Control':'no-store'}); } catch(e) { return failure('invalid_request',String(e),400); }
+  }
+  if (request.method==='POST' && tail.length===0) {
+    try {
+      rejectUnknown(body,['name','caption','state','link']); const name=textField(body.name,'name',80,true)!; const caption=body.caption == null ? null : textField(body.caption,'caption',280) || null;
+      if ((body.state===undefined)===(body.link===undefined)) throw new Error('Provide one state or link.');
+      if (body.link !== undefined) {
+        if (typeof body.link !== 'string') throw new Error('link must be a string.');
+        const fragment = body.link.split('#!')[1];
+        if (fragment) {
+          let decoded=fragment; try { decoded=decodeURIComponent(fragment); } catch { /* parser reports invalid fragments */ }
+          try {
+            const stateUrl=new URL(decoded);
+            if (stateUrl.origin===publicOrigin(request)) {
+              const match=/^\/ng\/([a-z2-7]{32})(?:\/[a-z0-9-]+)?$/.exec(stateUrl.pathname);
+              if (match && !await resolveGlance(db,actor,match[1])) throw new Error('No such state in this account.');
+            }
+          } catch (e) { if (e instanceof Error && e.message==='No such state in this account.') throw e; }
+        }
+      }
+      const state=body.link!==undefined ? (await parseNeuroglancerUrl(body.link,publicOrigin(request),db,config)).state : validateState(body.state);
+      try { validateUserView(state,config); } catch(e) { return failure('unsupported_view',e instanceof Error ? e.message : String(e),400); }
+      const id=crypto.randomUUID(), now=Date.now();
+      await db.prepare('INSERT INTO glance_views (id,glance_id,name,caption,state,author,position,archived_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,NULL,?,?)').bind(id,glance.id,name,caption,JSON.stringify(state),actor.id,Math.max(-1,...ctx.users.map(v=>v.position))+1,now,now).run();
+      const next=await viewContext(db,config,actor,key); return json((await viewResponse(next!)).views.find((v:any)=>v.id===id),201,{'Cache-Control':'no-store'});
+    } catch(e) { return failure('invalid_request',String(e),400); }
+  }
+  if (request.method==='PATCH' && tail.length===1) {
+    if(tail[0].startsWith('class:')) return failure('derived_view','Class views are derived.',409);
+    const view=ctx.users.find(v=>v.id===tail[0]); if(!view) return failure('not_found','No such view.',404);
+    try { rejectUnknown(body,['name','caption','position','archived']); const name=body.name===undefined?view.name:textField(body.name,'name',80,true); const caption=body.caption===undefined?view.caption:body.caption===null?null:textField(body.caption,'caption',280)||null;
+      const pos=body.position===undefined?view.position:body.position; if(!Number.isSafeInteger(pos)) throw new Error('position must be an integer.');
+      if(body.archived!==undefined && typeof body.archived!=='boolean') throw new Error('archived must be boolean.');
+      await db.prepare('UPDATE glance_views SET name=?,caption=?,position=?,archived_at=? WHERE id=? AND glance_id=?').bind(name,caption,pos,body.archived?Date.now():null,view.id,glance.id).run(); return json({id:view.id},200,{'Cache-Control':'no-store'});
+    } catch(e) {return failure('invalid_request',String(e),400);}
+  }
+  if (request.method==='PUT' && tail.length===1 && tail[0]==='frame') {
+    let camera:any, stats:any, segmentation:string;
+    try { camera=cameraCheck(body.camera,JSON.parse(glance.state)); stats=statsCheck(body.stats); segmentation=textField(body.segmentation,'segmentation',512,true)!; if (!ctx.report || ctx.report.segmentation !== segmentation) throw new Error('Segmentation must match the stored report.'); } catch(e) {return failure('invalid_request',String(e),400);}
+    if(body.report_updated_at!==stamps.report_updated_at || body.review_updated_at!==stamps.review_updated_at || body.glance_updated_at!==stamps.glance_updated_at) return failure('source_changed','Source changed.',409);
+    const cameraHash=await viewHash(camera), now=Date.now(), old=ctx.frame;
+    const unchanged=old && old.segmentation===segmentation && viewCanonical(old.camera)===viewCanonical(camera) && viewCanonical(old.stats)===viewCanonical(stats) && frameCurrent(old,stamps);
+    if (unchanged) {
+      const current=await db.prepare(`SELECT 1 AS ok FROM glances WHERE id=? AND updated_at IS ? AND (SELECT updated_at FROM glance_reports WHERE glance_id=?) IS ? AND (SELECT updated_at FROM glance_reviews WHERE glance_id=?) IS ? AND EXISTS (SELECT 1 FROM glance_view_frames WHERE glance_id=? AND camera_hash=? AND report_updated_at IS ? AND review_updated_at IS ? AND glance_updated_at IS ? AND segmentation=? AND camera=? AND stats=?)`).bind(glance.id,stamps.glance_updated_at,glance.id,stamps.report_updated_at,glance.id,stamps.review_updated_at,glance.id,cameraHash,stamps.report_updated_at,stamps.review_updated_at,stamps.glance_updated_at,segmentation,JSON.stringify(old.camera),JSON.stringify(old.stats)).first();
+      if(!current) return failure('source_changed','Source changed.',409);
+      return json({camera_hash:cameraHash},200,{'Cache-Control':'no-store'});
+    }
+    const result=await db.prepare(`INSERT INTO glance_view_frames (glance_id,segmentation,camera,camera_hash,stats,report_updated_at,review_updated_at,glance_updated_at,updated_at)
+      SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT updated_at FROM glance_reports WHERE glance_id=?) IS ? AND (SELECT updated_at FROM glance_reviews WHERE glance_id=?) IS ? AND (SELECT updated_at FROM glances WHERE id=?) IS ?
+      ON CONFLICT(glance_id) DO UPDATE SET segmentation=excluded.segmentation,camera=excluded.camera,camera_hash=excluded.camera_hash,stats=excluded.stats,report_updated_at=excluded.report_updated_at,review_updated_at=excluded.review_updated_at,glance_updated_at=excluded.glance_updated_at,updated_at=excluded.updated_at`).bind(glance.id,segmentation,JSON.stringify(camera),cameraHash,JSON.stringify(stats),stamps.report_updated_at,stamps.review_updated_at,stamps.glance_updated_at,now,glance.id,stamps.report_updated_at,glance.id,stamps.review_updated_at,glance.id,stamps.glance_updated_at).run();
+    if(!result.meta.changes) return failure('source_changed','Source changed.',409); return json({camera_hash:cameraHash},200,{'Cache-Control':'no-store'});
+  }
+  if(request.method==='PUT' && tail.length===2 && tail[1]==='shot') {
+    const resolved=await viewResponse(ctx), view=resolved.views.find((v:any)=>v.id===tail[0]); if(!view) return failure('not_found','No such view.',404);
+    if(!frameCurrent(ctx.frame,stamps) || body.hash!==view.hash || body.inputs!==view.inputs) return failure('view_changed','View changed.',409);
+    let bytes:Uint8Array, image:any, missing:string[];
+    try {
+      if(typeof body.image!=='string' || body.image.length>1333336 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(body.image)) throw new Error('Invalid image.');
+      bytes=Uint8Array.from(atob(body.image),c=>c.charCodeAt(0)); const d=new DataView(bytes.buffer); let width:number,height:number;
+      if(bytes[0]===137 && bytes.length>=24) {width=d.getUint32(16);height=d.getUint32(20);} else if(bytes.length>=25 && String.fromCharCode(...bytes.slice(0,4))==='RIFF') { const type=String.fromCharCode(...bytes.slice(12,16)); if(type==='VP8X' && bytes.length>=30){width=1+bytes[24]+(bytes[25]<<8)+(bytes[26]<<16);height=1+bytes[27]+(bytes[28]<<8)+(bytes[29]<<16);} else if(type==='VP8L'){const n=d.getUint32(21,true);width=(n&16383)+1;height=((n>>>14)&16383)+1;} else if(type==='VP8 ' && bytes.length>=30){width=d.getUint16(26,true)&16383;height=d.getUint16(28,true)&16383;} else throw new Error('Invalid WebP.'); } else throw new Error('Invalid image.');
+      if(width<256 || width>2048 || height<256 || height>2048) throw new Error('Invalid image dimensions.'); image=validateSheet(bytes,{width,height});
+      const ids=new Set<string>(view.state.layers.filter((l:any)=>l?.type==='segmentation' && l.visible!==false).flatMap((l:any)=>l.segments??[]));
+      missing=body.missing_meshes ?? []; if(!Array.isArray(missing) || missing.length>200 || new Set(missing).size!==missing.length || missing.some(id=>typeof id!=='string'||!ids.has(id))) throw new Error('Invalid missing_meshes.');
+    } catch(e) {return failure('invalid_request',String(e),400);}
+    const user=ctx.users.find(v=>v.id===view.id), revision=crypto.randomUUID();
+    const result=await db.prepare(`INSERT INTO glance_view_shots (glance_id,view_id,revision,hash,inputs,missing_meshes,mime,body,bytes,width,height,updated_at)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE (SELECT updated_at FROM glance_reports WHERE glance_id=?) IS ? AND (SELECT updated_at FROM glance_reviews WHERE glance_id=?) IS ? AND (SELECT updated_at FROM glances WHERE id=?) IS ?
+      AND EXISTS (SELECT 1 FROM glance_view_frames WHERE glance_id=? AND camera_hash=? AND report_updated_at IS ? AND review_updated_at IS ? AND glance_updated_at IS ?)
+      AND (? IS NULL OR EXISTS (SELECT 1 FROM glance_views WHERE glance_id=? AND id=? AND updated_at=? AND archived_at IS NULL))
+      ON CONFLICT(glance_id,view_id) DO UPDATE SET revision=excluded.revision,hash=excluded.hash,inputs=excluded.inputs,missing_meshes=excluded.missing_meshes,mime=excluded.mime,body=excluded.body,bytes=excluded.bytes,width=excluded.width,height=excluded.height,updated_at=excluded.updated_at`).bind(glance.id,view.id,revision,view.hash,view.inputs,JSON.stringify(missing),image.mime,body.image,bytes.length,image.width,image.height,Date.now(),glance.id,stamps.report_updated_at,glance.id,stamps.review_updated_at,glance.id,stamps.glance_updated_at,glance.id,ctx.frame.camera_hash,stamps.report_updated_at,stamps.review_updated_at,stamps.glance_updated_at,user?.id??null,glance.id,user?.id??null,user?.updated_at??null).run();
+    if(!result.meta.changes) return failure('view_changed','View changed.',409); return json({revision},200,{'Cache-Control':'no-store'});
+  }
+  return failure('not_found','No such route.',404);
+}
+
 async function routeApi(request: Request, db: D1Database, config: AppConfig, actor: Actor, gcsKey?: string) {
   const url = new URL(request.url);
   const parts = url.pathname.split("/").filter(Boolean);
   // Which account this session is working in. The header already knows the
   // label; the page asks rather than being told at build time, so a sign-in as
   // another account shows the workspace it actually reads.
+  if (parts[1] === "glances" && parts[3] === "views") return viewsRoute(request, db, config, actor, segment(parts[2]), parts.slice(4).map(segment));
+  if (parts[1] === "gallery" && parts.length === 2 && request.method === "GET") return galleryIndex(db, actor);
+  if (parts[1] === "glances" && parts.length === 4 && parts[3] === "gallery" && request.method === "PUT") return putGallery(request, db, actor, segment(parts[2]));
+  if (parts[1] === "glances" && parts.length === 6 && parts[3] === "gallery" && parts[4] === "sheets" && request.method === "GET") return gallerySheet(request, db, actor, segment(parts[2]), segment(parts[5]));
   if (parts[1] === "session" && parts.length === 2 && request.method === "GET") return json(actor, 200, { "Cache-Control": "no-store" });
   if (parts[1] === "sources" && parts.length === 2 && request.method === "GET") return listSources(request, db);
   const roadmap = await routeRoadmaps(request, db, config, actor, parts);

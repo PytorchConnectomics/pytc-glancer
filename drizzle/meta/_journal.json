@@ -50,6 +50,13 @@
       "when": 1794843735335,
       "tag": "0006_smiling_iron_lad",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796451673438,
+      "tag": "0007_nifty_kinsey_walden",
+      "breakpoints": true
     }
   ]
 }

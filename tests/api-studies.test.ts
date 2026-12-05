@@ -10,6 +10,7 @@ interface StudyRecord {
   title: string;
   slug: string;
   description: string | null;
+  folder: string | null;
   archived_at: number | null;
   created_at: number;
   updated_at: number;
@@ -23,16 +24,16 @@ class StudyDb {
       bind: (...values: unknown[]) => ({
         run: async () => {
           if (sql.startsWith("INSERT INTO studies")) {
-            const [id, accountId, title, slug, description, createdAt, updatedAt] = values as [string, string, string, string, string | null, number, number];
+            const [id, accountId, title, slug, description, folder, createdAt, updatedAt] = values as [string, string, string, string, string | null, string | null, number, number];
             // Slugs collide only within an account, matching idx_studies_account_slug.
             if (this.studies.some((study) => study.account_id === accountId && study.slug === slug)) throw new Error("UNIQUE constraint failed: studies.account_id, studies.slug");
-            this.studies.push({ id, account_id: accountId, title, slug, description, archived_at: null, created_at: createdAt, updated_at: updatedAt });
+            this.studies.push({ id, account_id: accountId, title, slug, description, folder, archived_at: null, created_at: createdAt, updated_at: updatedAt });
             return { success: true };
           }
           if (sql.startsWith("UPDATE studies")) {
-            const [title, description, archivedAt, updatedAt, id] = values as [string, string | null, number | null, number, string];
+            const [title, description, folder, archivedAt, updatedAt, id] = values as [string, string | null, string | null, number | null, number, string];
             const study = this.studies.find((candidate) => candidate.id === id)!;
-            Object.assign(study, { title, description, archived_at: archivedAt, updated_at: updatedAt });
+            Object.assign(study, { title, description, folder, archived_at: archivedAt, updated_at: updatedAt });
             return { success: true };
           }
           throw new Error(`Unexpected run query: ${sql}`);
@@ -83,6 +84,28 @@ test("study descriptions round-trip at 2000 characters and reject 2001", async (
   const rejected = await api(db, `/api/studies/${createdBody.id}`, "PATCH", { description: "b".repeat(2001) });
   assert.equal(rejected.status, 422);
   assert.deepEqual(await rejected.json(), { error: "invalid_request", detail: "description must be at most 2000 characters." });
+});
+
+test("a study's folder is a normalized path that moves without changing the slug", async () => {
+  const db = new StudyDb();
+  const created = await api(db, "/api/studies", "POST", { title: "36x", folder: " liconn ASLM / " });
+  assert.equal(created.status, 201);
+  const study = await created.json() as StudyRecord;
+  assert.equal(study.folder, "liconn_ASLM");
+  assert.equal(study.slug, "36x");
+
+  const moved = await api(db, `/api/studies/${study.slug}`, "PATCH", { folder: "liconn//light sheet/ASLM" });
+  assert.equal(((await moved.json()) as StudyRecord).folder, "liconn/light_sheet/ASLM");
+  assert.equal(db.studies[0].slug, "36x");
+
+  const cleared = await api(db, `/api/studies/${study.slug}`, "PATCH", { folder: " / " });
+  assert.equal(((await cleared.json()) as StudyRecord).folder, null);
+
+  const rejected = await api(db, `/api/studies/${study.slug}`, "PATCH", { folder: 3 });
+  assert.equal(rejected.status, 422);
+
+  const loose = await api(db, "/api/studies", "POST", { title: "Loose" });
+  assert.equal(((await loose.json()) as StudyRecord).folder, null);
 });
 
 test("a study belongs to one account and is invisible to the others", async () => {

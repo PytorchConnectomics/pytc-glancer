@@ -2,7 +2,7 @@
 
 pytc_glancer organizes named, permanent Neuroglancer views of OME-Zarr datasets into Studies. The app stores only Study metadata and Neuroglancer state JSON in Cloudflare D1. Image chunks never pass through pytc_glancer: Neuroglancer reads them directly from Google Cloud Storage through the configured `ngauth` broker.
 
-The home page has Studies, Roadmaps and account-specific Volumes tabs. **Studies** is the workspace above; **Volumes** is a catalog of public volumetric datasets placed on the Allen Reference Atlas, described below, and is shown only to the account whose catalog it is.
+The home page has Studies, Roadmaps, Gallery and account-specific Volumes tabs. Gallery compares saved views and proofread classes across volumes.
 
 ## Accounts
 
@@ -229,6 +229,7 @@ This publishes the report JSON, its figures, and anything else under that direct
 7. OME-Zarr metadata is fetched server-side with the get-only credential. Pixel chunks are fetched directly by the browser through `zarr://gs+ngauth+…`; pytc_glancer never proxies, mounts, or caches them.
 8. The existing `ngauth` `allowed_origins.txt` is not widened for pytc_glancer. Bucket browsing and `storage.objects.list` remain intentionally out of scope.
 9. Archiving changes listings only. There are no delete endpoints, short keys are never reused, and archived Glances continue to resolve at `/ng/<short_key>`.
+10. Gallery and saved-view routes are account-scoped. Uploaded images are checked for image structure and dimensions; served images use `nosniff`, a `default-src 'none'` CSP, revisioned private immutable URLs, and `CDN-Cache-Control: no-store`. Saved views are archived rather than deleted.
 
 ## Cloudflare tunnel
 
@@ -268,6 +269,25 @@ A roadmap is a shared [tldraw](https://tldraw.dev) canvas owned by an account: b
 A canvas is stored in D1 as its tldraw records, one row each (`roadmap_records`), not as one document. A browser sends the records it changed and receives the ones other browsers changed in a single request, `POST /api/roadmaps/<slug>/changes`, repeated every two seconds; there is no socket. The last write to one record wins, so people editing different boxes never overwrite each other. Cursors and selections are not shared. A pasted image is stored inside its record and is refused above 1.5 MB.
 
 tldraw is not open source. Its SDK runs without a key on `localhost` and over plain http; on a public https host it stops drawing after five seconds unless `PYTC_GLANCER_TLDRAW_LICENSE_KEY` holds a key issued for that hostname (a trial, hobby or commercial licence from tldraw.dev). On public HTTPS without a key, Glancer displays the published task plan with owners, statuses and dependency links in a read-only view. The key is sent to the browser, which is how tldraw checks it. tldraw loads its fonts and icons from `cdn.tldraw.com`.
+## The Gallery tab
+
+Gallery (`/#gallery`) lists non-archived glances with a stored review. **Views** compares each volume's saved views, **Objects** retains the per-segment gallery, and **Table** compares classes across volumes. Hide and remove choices are stored in this browser per account; removed rows can be restored. Views is a comparison grid: one header, and every row shares the same class columns in a fixed order (Axon, Dendrite, Neuron with soma, Glia, Blood vessel, then any other class by name), with a blank cell where a volume has no such class, so a column reads straight down across volumes. Unclassified, crumbs and false merge get no column; they appear in the row's pie as one grey slice. The first column holds each volume's composition pie (share of voxels by class). Cells carry no text (name, counts, shares, missing meshes and staleness are in each image's tooltip), and the image size (small, medium, large) is a per-browser choice. Each class cell is derived from the current merged report and shows that class's 20 largest segments together; added saved views follow in a last column. Before a screenshot frame exists, pipeline class descriptors are provisional. A screenshot links to the glance's Saved views tab using `?view=<id>`.
+
+Readers can add a named view by pasting a supported Neuroglancer state or link in the glance's **Saved views** tab. User views are shared within the account and can be renamed, reordered, or archived. The app cannot read camera movements inside the cross-origin viewer. Screenshots and their click-through views use the volume's common camera; after a report, review, glance, or frame change, stale screenshots are marked until the next batch. Missing screenshots have a placeholder. Table statistics are recorded at batch time so the index does not decompress every report.
+
+On cajal, run screenshot jobs through Slurm. The script uses a short-lived, token-protected loopback proxy for configured GCS source roots:
+
+```sh
+python scripts/shoot_views.py --all-reviewed --skip-existing
+```
+
+See [scripts/README.md](scripts/README.md) for credentials, requirements, and dry-run options. The existing per-object renderer remains available:
+
+```sh
+python scripts/render_gallery.py --all-reviewed --skip-existing --jobs 8
+```
+
+`GET /api/gallery` lists reviewed volumes without decompressing reports. Saved-view routes under `/api/glances/<key>/views` list and add views, preview a camera, update view metadata, store a frame and upload or serve revisioned screenshots. D1 stores user views, frame provenance and statistics, and screenshots in `glance_views`, `glance_view_frames`, and `glance_view_shots`. The Objects mode uses `glance_galleries` and `glance_gallery_sheets`; `PUT /api/glances/<key>/gallery` replaces its gallery, and `GET /api/glances/<key>/gallery/sheets/<class_id>?rev=<revision>` reads a sheet. These derived images are not in History.
 
 ## The Volumes tab
 

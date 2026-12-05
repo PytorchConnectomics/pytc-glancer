@@ -11,6 +11,10 @@ export const studies = sqliteTable("studies", {
   title: text("title").notNull(),
   slug: text("slug").notNull(),
   description: text("description"),
+  /* Where the study is filed on the home page, as a "/"-separated path such
+   * as `liconn ASLM` or `liconn/confocal`; null files it at the top level. A
+   * label only: the slug, and so every link to the study, ignores it. */
+  folder: text("folder"),
   archivedAt: integer("archived_at"),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull()
@@ -120,3 +124,38 @@ export const roadmapRecords = sqliteTable("roadmap_records", {
   deleted: integer("deleted").notNull().default(0),
   client: text("client").notNull()
 }, (table) => [primaryKey({ columns: [table.roadmapId, table.recordId] }), index("idx_roadmap_records_seq").on(table.roadmapId, table.seq)]);
+export const glanceGalleries = sqliteTable("glance_galleries", {
+  glanceId: text("glance_id").primaryKey().references(() => glances.id),
+  revision: text("revision").notNull(),
+  manifest: text("manifest").notNull(),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull()
+});
+
+export const glanceGallerySheets = sqliteTable("glance_gallery_sheets", {
+  glanceId: text("glance_id").notNull().references(() => glances.id),
+  classId: text("class_id").notNull(),
+  revision: text("revision").notNull(),
+  mime: text("mime").notNull(),
+  body: text("body").notNull(),
+  bytes: integer("bytes").notNull(),
+  width: integer("width").notNull(),
+  height: integer("height").notNull(),
+  updatedAt: integer("updated_at").notNull()
+}, (table) => [primaryKey({ columns: [table.glanceId, table.classId] })]);
+
+export const glanceViews = sqliteTable("glance_views", {
+  id: text("id").primaryKey(), glanceId: text("glance_id").notNull().references(() => glances.id),
+  name: text("name").notNull(), caption: text("caption"), state: text("state").notNull(), author: text("author").notNull(),
+  position: integer("position").notNull(), archivedAt: integer("archived_at"), createdAt: integer("created_at").notNull(), updatedAt: integer("updated_at").notNull()
+});
+export const glanceViewFrames = sqliteTable("glance_view_frames", {
+  glanceId: text("glance_id").primaryKey().references(() => glances.id), segmentation: text("segmentation").notNull(),
+  camera: text("camera").notNull(), cameraHash: text("camera_hash").notNull(), stats: text("stats").notNull(),
+  reportUpdatedAt: integer("report_updated_at"), reviewUpdatedAt: integer("review_updated_at"), glanceUpdatedAt: integer("glance_updated_at").notNull(), updatedAt: integer("updated_at").notNull()
+});
+export const glanceViewShots = sqliteTable("glance_view_shots", {
+  glanceId: text("glance_id").notNull().references(() => glances.id), viewId: text("view_id").notNull(), revision: text("revision").notNull(),
+  hash: text("hash").notNull(), inputs: text("inputs").notNull(), missingMeshes: text("missing_meshes"), mime: text("mime").notNull(), body: text("body").notNull(),
+  bytes: integer("bytes").notNull(), width: integer("width").notNull(), height: integer("height").notNull(), updatedAt: integer("updated_at").notNull()
+}, table => [primaryKey({columns: [table.glanceId, table.viewId]})]);

@@ -171,7 +171,8 @@ test("the volumes tab is offered only to the account whose catalog it is", async
   let root = createRoot(container);
   await act(async () => { root.render(createElement(HomeClient)); });
   await settle();
-  assert.deepEqual(tabs(), ["Studies", "Roadmaps"], "an account without a volumes catalog is not offered the tab");
+  assert.deepEqual(tabs(), ["Studies", "Roadmaps", "Gallery"], "an account without a volumes catalog is not offered the tab");
+
   assert.equal(document.querySelector("#panel-volumes"), null, "the volumes panel must not be rendered at all");
   // `#volumes` in the URL must not leave the page on a panel it will not draw.
   assert.equal(document.querySelector("#panel-studies")?.hasAttribute("hidden"), false);
@@ -181,9 +182,25 @@ test("the volumes tab is offered only to the account whose catalog it is", async
   root = createRoot(container);
   await act(async () => { root.render(createElement(HomeClient)); });
   await settle();
-  assert.deepEqual(tabs(), ["Studies", "Roadmaps", "Volumes"]);
+  assert.deepEqual(tabs(), ["Studies", "Roadmaps", "Volumes", "Gallery"]);
+  assert.ok(document.querySelector("header.home-topbar > nav.home-tabs"));
   assert.equal(document.querySelector("#panel-studies")?.hasAttribute("hidden"), true, "the #volumes fragment must open the volumes panel");
 
+  await act(async () => { root.unmount(); });
+  dom.window.location.hash = "#gallery";
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input), "https://mind.example");
+    if (url.pathname === "/api/session") return Response.json(account);
+    if (url.pathname === "/api/studies") return Response.json([]);
+    if (url.pathname === "/api/gallery") return Response.json({ entries: [] });
+    throw new Error(`Unexpected fetch: ${url.pathname}`);
+  };
+  root = createRoot(container);
+  await act(async () => { root.render(createElement(HomeClient)); });
+  await settle();
+  assert.equal(document.querySelector("#tab-gallery")?.getAttribute("aria-selected"), "true");
+  assert.equal(document.querySelector("#panel-gallery")?.hasAttribute("hidden"), false);
+  assert.match(document.querySelector("#panel-gallery")?.textContent ?? "", /No proofread volumes yet/);
   await act(async () => { root.unmount(); });
   dom.window.close();
 });

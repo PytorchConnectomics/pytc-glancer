@@ -45,6 +45,10 @@ h1 { margin: 0; font-size: clamp(2.1rem, 5vw, 3.8rem); line-height: .95; letter-
 .switch input { accent-color: var(--cyan-deep); width: 1.1rem; height: 1.1rem; }
 .study-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr)); gap: 1rem; margin-top: 1rem; }
 .study-card { min-height: 15rem; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 1rem; padding: 1.25rem; background: linear-gradient(145deg, #111b25, #0a1118); color: var(--text); text-decoration: none; transition: border-color .15s, transform .15s; }
+.study-folder { margin-top: 1.5rem; }
+.study-folder > summary { display: flex; align-items: baseline; gap: .75rem; cursor: pointer; padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.study-folder > summary .folder-path { font-size: 1.15rem; font-weight: 700; letter-spacing: -.01em; }
+.study-folder > summary .count { color: var(--muted); font-size: .85rem; }
 .study-card:hover { border-color: var(--cyan-deep); transform: translateY(-2px); }
 .study-card h2 { margin: 1.5rem 0 .45rem; font-size: 1.4rem; letter-spacing: -.025em; }
 .study-card > p { margin: 0; color: var(--muted); line-height: 1.5; }
@@ -304,3 +308,64 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 .roadmap-tasks > li:target { border-color: var(--cyan); }
 .roadmap-tasks h3 { margin: 0; }
 .roadmap-tasks p { color: var(--muted); }
+/* Results view: one filter line, then batch size and order on one row, then the
+ * batch pager -- the same block under both tabs, since both drive one batch. */
+.results-controls { display: grid; gap: .7rem; margin-bottom: 1.2rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }   /* on top of every results tab (2026-10-28) */
+.results-filter { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .5rem; font-size: .8rem; }
+.results-filter span { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.results-row { display: flex; align-items: center; gap: .6rem; }
+.results-row .secondary { flex: 0 0 auto; padding: .5rem .7rem; }
+.results-range { flex: 1 1 auto; text-align: center; color: var(--muted); font-size: .78rem; font-variant-numeric: tabular-nums; }
+.results-batch { display: flex; align-items: center; gap: .45rem; color: var(--muted); font-size: .78rem; }
+.results-batch input { width: 5rem; padding: .45rem .5rem; }
+.results-order { flex: 1 1 auto; margin: 0; }
+.text-button.inline { padding: 0; font-size: .75rem; }
+.legend-row:disabled { opacity: .45; cursor: default; }
+.legend-row.volume-only { cursor: default; }
+.legend-row.volume-only:hover { background: transparent; }
+.legend-note { display: block; color: #6f818d; font-size: .68rem; }
+.results-histogram + .results-histogram .panel-subheading { margin-top: 1rem; }
+.results-table { margin-top: 1rem; }
+/* Class proofreading: one labelled paste box per class, a count beside its name. */
+.class-edit { display: grid; gap: .75rem; }
+.class-edit-field { display: grid; gap: .3rem; }
+.class-edit-label { display: flex; justify-content: space-between; gap: .8rem; font-size: .8rem; }
+.class-edit-label span { color: var(--muted); font-size: .72rem; font-variant-numeric: tabular-nums; }
+.class-edit textarea { min-height: 2.6rem; padding: .5rem .6rem; font-size: .75rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
+.category-grid.four { grid-template-columns: repeat(4, 1fr); margin-bottom: .8rem; }
+.results-subtabs label { flex-direction: column; align-items: flex-start; gap: .1rem; }
+.results-all { width: auto; display: inline-flex; gap: .6rem; margin-bottom: .6rem; border-color: var(--line); }
+
+/* Results tabs as modules (DW 2026-10-28: "lack of boundary of modules ... make it clean"): every block is a card with a
+ * small uppercase title and a right-aligned meta line; the segment browser is the first card on every tab. */
+.results { display: grid; gap: .75rem; }
+.module { display: grid; gap: .6rem; padding: .75rem .8rem .85rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--panel); }
+.module + .module, .results + .module { margin-top: 0; }
+.results + .class-edit { margin-top: .75rem; }
+.module-head { display: flex; align-items: baseline; justify-content: space-between; gap: .6rem; }
+.module-head h3 { margin: 0; color: var(--muted); font-size: .7rem; font-weight: 750; text-transform: uppercase; letter-spacing: .11em; }
+.module-meta { color: var(--muted); font-size: .72rem; font-variant-numeric: tabular-nums; text-align: right; }
+.module-note { margin: 0; color: var(--muted); font-size: .78rem; line-height: 1.45; }
+.module-note strong { color: #b8c4ca; font-weight: 650; }
+.module-subhead { margin: .4rem 0 .3rem; color: var(--muted); font-size: .72rem; font-weight: 600; }
+.module-foot { margin: 0; padding: 0 .2rem; color: #6f818d; font-size: .7rem; line-height: 1.45; }
+.module .pie-figure { margin: 0; }
+.module .grouping-toggle { margin-bottom: 0; }
+.browser { border-color: #315064; background: linear-gradient(180deg, #0f1b26, var(--panel)); }
+.browser-scope { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .45rem; font-size: .9rem; }
+.browser-scope strong { color: var(--text); font-weight: 700; }
+.browser-settings { display: flex; align-items: center; gap: .6rem; }
+.browser-batch { display: flex; align-items: center; gap: .45rem; color: var(--muted); font-size: .78rem; }
+.browser-batch input { width: 4.5rem; padding: .45rem .5rem; }
+.browser-order { flex: 1 1 auto; }
+.browser-pager { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .6rem; }
+.browser-pager .secondary { padding: .5rem .7rem; }
+.browser-progress { display: grid; gap: .25rem; text-align: center; font-variant-numeric: tabular-nums; }
+.browser-range { color: var(--text); font-size: .8rem; }
+.browser-page { color: var(--muted); font-size: .68rem; }
+.progress-track { height: 4px; border-radius: 2px; background: #1b2a37; overflow: hidden; }
+.progress-fill { height: 100%; border-radius: 2px; background: var(--cyan); transition: width .2s; }
+.class-list { gap: .25rem; }
+.swatch-all { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
+.browser-layout { display: flex; align-items: center; gap: .45rem; color: var(--muted); font-size: .78rem; }
+.browser-layout select { flex: 1 1 auto; padding: .4rem .5rem; border: 1px solid var(--line); border-radius: .45rem; background: #080d13; color: var(--text); font: inherit; font-size: .78rem; }

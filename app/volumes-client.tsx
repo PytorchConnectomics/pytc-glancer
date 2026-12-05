@@ -391,7 +391,7 @@ export default function VolumesClient() {
         <div className="viewer-frame-wrap">
           <div className="viewer-loading"><span /><p>Connecting to volumetric source…</p></div>
           {/* Mounted only while open, so closing the dialog tears the viewer down. */}
-          {viewing && <iframe title="Neuroglancer volumetric viewer" allow="fullscreen" src={viewerUrl(viewing) ?? undefined} />}
+          {viewing && <iframe title="Neuroglancer volumetric viewer" allow="fullscreen; local-network 'src'; local-network-access 'src'" src={viewerUrl(viewing) ?? undefined} />}
         </div>
       </div>
     </dialog>

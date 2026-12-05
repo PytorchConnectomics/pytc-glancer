@@ -1,11 +1,14 @@
 "use client";
 
 import { FormEvent, MouseEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ViewsPanel from "./views-panel";
 import HistoryPanel from "./history-panel";
 import { createWriteQueue, type MutationGate } from "../../../../../lib/write-queue";
 import CellPanel from "./cell-panel";
 import ProofreadPanel from "./proofread-panel";
 import ReportPanel, { type ErrorReport, type Selection } from "./report-panel";
+import ResultsPanel from "./results-panel";
+import ClassEditPanel from "./class-edit-panel";
 import { mergeEdits } from "../../../../../lib/edits";
 import EditStatusLine from "./edit-status";
 import { emptyReview, type GlanceReview } from "../../../../../lib/review";
@@ -35,9 +38,13 @@ function layerDataset(source: unknown) {
 const GLYPHS: Record<string, ReactNode> = {
   history: <><path d="M3 11a9 9 0 1 1 2 7" /><path d="M3 4v7h7M12 7v5l3 2" /></>,
   details: <><circle cx="12" cy="12" r="9" /><path d="M12 11v5" /><path d="M12 7.6v.6" /></>,
+  views: <><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="8" cy="9" r="1.5" /><path d="M4 18l5-5 3 3 3-3 5 5" /></>,
   config: <><path d="M4 6h9" /><path d="M17.5 6H20" /><circle cx="15.2" cy="6" r="2.1" /><path d="M4 12h3.3" /><path d="M11.8 12H20" /><circle cx="9.5" cy="12" r="2.1" /><path d="M4 18h9" /><path d="M17.5 18H20" /><circle cx="15.2" cy="18" r="2.1" /></>,
   figures: <><rect x="3" y="4.5" width="18" height="15" rx="2" /><circle cx="8.5" cy="10" r="1.6" /><path d="M4 17l4.8-4.8 4 4 3-2.6L20 17" /></>,
   semantic: <><path d="M12 3a9 9 0 1 0 9 9h-9z" /><path d="M14.4 2.6A9 9 0 0 1 21.4 9.6h-7z" /></>,
+  statistics: <><path d="M4 20h16" /><path d="M6.5 20v-6" /><path d="M10.5 20V8" /><path d="M14.5 20v-9" /><path d="M18.5 20v-4" /></>,
+  edit: <><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z" /><path d="M13.5 7.5l3 3" /></>,
+  classes: <><path d="M12 3a9 9 0 1 0 9 9h-9z" /><path d="M14.4 2.6A9 9 0 0 1 21.4 9.6h-7z" /></>,
   quality: <><circle cx="8.6" cy="9" r="4.2" /><circle cx="8.6" cy="9" r="1.2" /><path d="M12.4 10.9c2.4 1 3.9 2.8 4.6 5.4" /><path d="M21 13.2c-2.6.2-4.6 1.4-6 3.6" /><path d="M6 13.6c-.9 2-1.6 3.7-2 5.1" /></>,
   collapse: <><rect x="3" y="4.5" width="18" height="15" rx="2" /><path d="M15 4.5v15" /><path d="M8 9.5l2.5 2.5L8 14.5" /></>,
   expand: <><rect x="3" y="4.5" width="18" height="15" rx="2" /><path d="M15 4.5v15" /><path d="M10.5 9.5L8 12l2.5 2.5" /></>
@@ -47,6 +54,7 @@ const GLYPHS: Record<string, ReactNode> = {
  * the report's semantic classes, then check each structure's segments for
  * completeness, and the glance's own settings and figures behind them. */
 const TABS = [
+  { id: "views", label: "Saved views" },
   { id: "details", label: "Glance details" },
   { id: "semantic", label: "Semantic classes" },
   { id: "quality", label: "Quality control" },
@@ -54,13 +62,31 @@ const TABS = [
   { id: "config", label: "Saved state" },
   { id: "figures", label: "Study figures" }
 ] as const;
-const REPORT_TABS = new Set(["semantic", "figures", "quality"]);
+/* What a glance opens with: the finished result, for a reader who is not
+ * proofreading it -- the classes, and statistics of the objects in them, both
+ * filtering the batch the viewer shows. The full tool set above (details,
+ * proofreading, quality control, history, saved state, figures) stays one URL
+ * flag away, `?tools=all`, for the people who maintain the glance. */
+const RESULT_TABS = [
+  { id: "views", label: "Saved views" },
+  { id: "classes", label: "Semantic classes" },
+  { id: "statistics", label: "Statistics" },
+  { id: "edit", label: "Proofread classes" }
+] as const;
+const REPORT_TABS = new Set(["semantic", "figures", "quality", "classes", "statistics", "edit"]);
+/* Leaving these drops the viewer selection; the results tabs share theirs. */
 const REVIEW_TABS = new Set(["semantic", "quality"]);
-type TabId = (typeof TABS)[number]["id"];
+/* Results read the report with the reader's class corrections applied, so they wait for the review too. */
+const NEEDS_REVIEW = new Set(["semantic", "quality", "classes", "statistics", "edit"]);
+type TabId = (typeof TABS)[number]["id"] | (typeof RESULT_TABS)[number]["id"];
 
 /* Collapsing is a reader's layout choice, not part of the glance, so it lives
  * in this browser only and every glance opens with the same panel width. */
 const COLLAPSED_KEY = "pytc-glancer.panel-collapsed";
+/* The viewer layout a reader picked for walking batches (DW 2026-10-28: next / previous must not fall back to the stored
+ * 4-panel view). The viewer is on another origin, so its live settings cannot be read back; the reader's layout is a
+ * setting here, kept per browser, and applied to every batch. Empty: the glance's stored layout. */
+const LAYOUT_KEY = "pytc-glancer.viewer-layout";
 
 function Icon({ name }: { name: string }) {
   return <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{GLYPHS[name]}</svg>;
@@ -69,12 +95,23 @@ function Icon({ name }: { name: string }) {
 export default function GlanceClient({ slug, shortKey }: { slug: string; shortKey: string }) {
   const [study, setStudy] = useState<Study | null>(null);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<TabId>("details");
+  const [allTools, setAllTools] = useState(false);
+  const [tab, setTab] = useState<TabId>("classes");
   const [collapsed, setCollapsed] = useState(false);
   const [report, setReport] = useState<ErrorReport | null>(null);
   const [reportError, setReportError] = useState("");
   const [reportLoading, setReportLoading] = useState(false);
   const [selected, setSelected] = useState<Selection | null>(null);
+  const [activeView, setActiveView] = useState<{ id: string; state: Record<string, unknown> } | null>(null);
+  const viewSelection = useRef<Selection | null>(null);
+  const [requestedView, setRequestedView] = useState<string | null>(null);
+  useEffect(() => { if (activeView && selected !== viewSelection.current) setActiveView(null); }, [selected, activeView]);
+  const [layout, setLayoutState] = useState("");
+  useEffect(() => { try { setLayoutState(localStorage.getItem(LAYOUT_KEY) ?? ""); } catch { /* storage blocked */ } }, []);
+  function setLayout(next: string) {
+    setLayoutState(next);
+    try { if (next) localStorage.setItem(LAYOUT_KEY, next); else localStorage.removeItem(LAYOUT_KEY); } catch { /* storage blocked */ }
+  }
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [review, setReview] = useState<GlanceReview | null>(null);
@@ -93,6 +130,12 @@ export default function GlanceClient({ slug, shortKey }: { slug: string; shortKe
 
   // Read after mount so the server render and the first client render agree.
   useEffect(() => { try { setCollapsed(localStorage.getItem(COLLAPSED_KEY) === "1"); } catch { /* storage blocked */ } }, []);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tools") !== "all") return;
+    setAllTools(true); setTab("details");
+  }, []);
+  useEffect(() => { const id = new URLSearchParams(window.location.search).get("view"); if (id) { setRequestedView(id); setTab("views"); } }, []);
+  const tabs: readonly { id: TabId; label: string }[] = allTools ? TABS : RESULT_TABS;
   function toggleCollapsed() {
     const next = !collapsed;
     setCollapsed(next);
@@ -182,7 +225,7 @@ export default function GlanceClient({ slug, shortKey }: { slug: string; shortKe
    * the shared link on another machine, resumes where they left off. An
    * unreviewed glance answers the empty record rather than a 404. */
   useEffect(() => {
-    if (queue.gate || !REVIEW_TABS.has(tab) || review || !glance) return;
+    if (queue.gate || !NEEDS_REVIEW.has(tab) || review || !glance) return;
     const generation = queue.generation;
     void fetch(`/api/glances/${encodeURIComponent(shortKey)}/review`, { cache: "no-store" })
       .then((response) => read<GlanceReview>(response)).then((next) => { if (generation === queue.generation) setReview(next); })
@@ -223,6 +266,7 @@ export default function GlanceClient({ slug, shortKey }: { slug: string; shortKe
    * the viewer's server, so a long segment list costs nothing on the wire. */
   const viewerUrl = useMemo(() => {
     if (!glance || !baseState) return "";
+    if (activeView && selected === viewSelection.current) return `${glance.url_base}#!${encodeURIComponent(JSON.stringify(activeView.state))}`;
     let state: NeuroglancerState = baseState;
     if (selected?.segments.length) {
       state = { ...baseState, layers: (baseState.layers ?? []).map((layer, index) => index === segmentationIndex ? { ...layer, segments: selected.segments } : layer) };
@@ -230,8 +274,9 @@ export default function GlanceClient({ slug, shortKey }: { slug: string; shortKe
       const position = positionFor(selected.centroid_um);
       if (position) state.position = position;
     }
+    if (layout) state = { ...state, layout };
     return `${glance.url_base}#!${encodeURIComponent(JSON.stringify(state))}`;
-  }, [glance, baseState, selected, segmentationIndex, segmentationName]);
+  }, [glance, baseState, selected, segmentationIndex, segmentationName, layout]);
 
   async function copy(link: string, event: MouseEvent) { event.preventDefault(); try { await navigator.clipboard.writeText(link); } catch { setError("The browser refused clipboard access."); } }
 
@@ -241,6 +286,7 @@ export default function GlanceClient({ slug, shortKey }: { slug: string; shortKe
     <header className="topbar viewer-topbar">
       <a className="brand-lockup" href="/"><span className="brand-mark" role="img" aria-label="PyTorch Connectomics" /><span><span className="brand-name">pytc_glancer</span><span className="brand-context">PyTorch Connectomics</span></span></a>
       <span className="viewer-title">{heading}</span>
+      {viewerUrl && <a className="back-link" href={viewerUrl} target="_blank" rel="noopener noreferrer" title="Open the same view directly. Private datasets need your tailnet and browser local-network permission.">Open 3D viewer ↗</a>}
       <a className="back-link" href={`/study/${encodeURIComponent(slug)}`}>← {study?.title ?? "Study"}</a>
     </header>
 
@@ -249,7 +295,7 @@ export default function GlanceClient({ slug, shortKey }: { slug: string; shortKe
     <div className="viewer-body">
       <section className="viewer-frame" aria-label="Neuroglancer viewer">
         {viewerUrl
-          ? <iframe key={selected ? `${selected.id}:${selected.segments.length}` : "all"} src={viewerUrl} title={`Neuroglancer view of ${heading}`} allow="fullscreen" referrerPolicy="no-referrer" />
+          ? <iframe key={selected ? `${selected.id}:${selected.segments.length}` : "all"} src={viewerUrl} title={`Neuroglancer view of ${heading}`} allow="fullscreen; local-network 'src'; local-network-access 'src'" referrerPolicy="no-referrer" />
           : <div className="empty-panel"><p>{error ? "Glance unavailable" : glance && !baseState ? "This glance's stored state is not readable." : "Loading viewer…"}</p></div>}
       </section>
 
@@ -257,7 +303,7 @@ export default function GlanceClient({ slug, shortKey }: { slug: string; shortKe
         * frame beside it is never remounted and the viewer keeps its place. */}
       <aside className={`side-panel ${collapsed ? "collapsed" : ""}`} aria-label="Glance tools">
         <nav className="icon-rail" aria-label="Panel sections">
-          {TABS.map((entry) => <button key={entry.id} type="button" className={`rail-button ${!collapsed && tab === entry.id ? "active" : ""}`}
+          {tabs.map((entry) => <button key={entry.id} type="button" className={`rail-button ${!collapsed && tab === entry.id ? "active" : ""}`}
             aria-pressed={!collapsed && tab === entry.id} title={entry.label}
             onClick={() => { if (REVIEW_TABS.has(tab) && tab !== entry.id) setSelected(null); setTab(entry.id); if (collapsed) toggleCollapsed(); }}>
             <Icon name={entry.id} /><span className="sr-only">{entry.label}</span>
@@ -269,11 +315,29 @@ export default function GlanceClient({ slug, shortKey }: { slug: string; shortKe
         </nav>
 
         <div className="panel-body" id="glance-panel-body" hidden={collapsed}>
-          <h2 className="panel-heading">{TABS.find((entry) => entry.id === tab)?.label}</h2>
+          <h2 className="panel-heading">{tabs.find((entry) => entry.id === tab)?.label}</h2>
 
           {gate && <p className="panel-note" role="status">{gate === "refresh_failed" ? "Reload needed" : "Wait — the page is updating"}
             {gate === "refresh_failed" && <button className="secondary" type="button" onClick={() => void queue.reload(refreshBoth).catch((value) => setReviewError(String(value)))}>Reload</button>}
           </p>}
+          {/* One ResultsPanel for all three results tabs, so its filter and batch survive
+            * moving between them; under the proofreading tab it shows only its browse
+            * controls, on top, above the class boxes (DW 2026-10-28). */}
+          <div hidden={tab === "views"}>
+          {!allTools && (reportLoading ? <p className="panel-note">Loading the results…</p>
+            : reportError ? <p className="panel-note">{reportError}</p>
+            : report && merged && review ? <>
+              <ResultsPanel report={merged.report} view={tab === "statistics" ? "statistics" : tab === "edit" ? "edit" : "classes"} onSelect={setSelected}
+                layout={layout} onLayout={setLayout} />
+              {tab === "edit" && <ClassEditPanel shortKey={shortKey} report={report} merged={merged} review={review}
+                readOnly={!!gate || uploading || !!study?.archived_at} onReviewChange={saveReview} saveError={reviewError} />}
+            </>
+            : report ? <p className="panel-note">Loading corrections…</p>
+            : <p className="panel-note">No results for this glance yet.</p>)}
+          </div>
+          {tab === "views" && <ViewsPanel shortKey={shortKey} requested={requestedView} active={activeView?.id ?? null} readOnly={!!study?.archived_at}
+            currentState={viewerUrl ? (() => { try { return JSON.parse(decodeURIComponent(viewerUrl.split("#!")[1])); } catch { return baseState; } })() : baseState}
+            onSelect={(view) => { setRequestedView(null); setActiveView(view); const marker = view ? { id: `saved:${view.id}`, segments: [] } as Selection : null; viewSelection.current = marker; setSelected(marker); }} />}
           {tab === "history" && <HistoryPanel shortKey={shortKey} archived={!!study?.archived_at} gate={gate} onRestore={restoreTo} />}
           {tab === "details" && (glance ? <div className="detail-stack">
             <dl className="detail-list">

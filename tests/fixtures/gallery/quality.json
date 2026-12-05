@@ -1,0 +1,15 @@
+{
+  "review": {
+    "cell_review": {
+      "axon": {"2": {"verdict": "complete", "at": 1}},
+      "glia": {"2": {"verdict": "false_merge", "at": 2}}
+    }
+  },
+  "cases": [
+    {"segment": {"id": "2"}, "class_id": "axon", "label": "", "expected": "complete"},
+    {"segment": {"id": "2"}, "class_id": "neuron_with_soma", "label": "", "expected": "false_merge"},
+    {"segment": {"id": "3", "quality": "false_split"}, "class_id": "axon", "label": "", "expected": "false_split"},
+    {"segment": {"id": "3"}, "class_id": "good_axon_candidate", "label": "", "expected": "complete"},
+    {"segment": {"id": "3"}, "class_id": "incomplete", "label": "", "expected": "false_split"}
+  ]
+}

@@ -57,6 +57,21 @@ export interface GlanceReview {
   cell_members: Record<CellCategoryId, CellMembers>;
 }
 
+/** The pipeline's class-name fallback when no per-object quality is supplied. */
+export function pipelineQuality(classId: string | null, label = ""): CellVerdictId {
+  const name = `${classId ?? ""} ${label}`;
+  if (/good|complete|intact/i.test(name) && !/incomplete/i.test(name)) return "complete";
+  if (/broken|incomplete|truncat|split/i.test(name)) return "false_split";
+  return "unknown";
+}
+
+/** An explicit call in the effective category wins, otherwise the latest call follows the object. */
+export function qualityOf(review: GlanceReview, id: string, category: CellCategoryId) {
+  if (review.cell_review[category]?.[id]) return { ...review.cell_review[category][id], storedUnder: category };
+  const candidates = CELL_CATEGORIES.flatMap((storedUnder) => review.cell_review[storedUnder][id] ? [{ ...review.cell_review[storedUnder][id], storedUnder }] : []);
+  return candidates.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))[0] ?? null;
+}
+
 export function emptyReview(): GlanceReview {
   const review: GlanceReview = { version: 1, class_review: {}, cell_review: {} as GlanceReview["cell_review"], cell_members: {} as GlanceReview["cell_members"] };
   for (const category of CELL_CATEGORIES) {

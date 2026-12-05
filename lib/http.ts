@@ -1,4 +1,4 @@
-export type ErrorCode = "no_report" | "changed" | "outcome_changed" | "needs_acceptance" | "gone" | "no_such_point" | "already_current" | "unauthorized" | "not_found" | "conflict" | "archived" | "invalid_request" | "no_sources_configured" | "source_unavailable" | "report_unavailable" | "composition_unavailable" | "review_unreadable" | "internal_error";
+export type ErrorCode = "unsupported_view" | "derived_view" | "source_changed" | "view_changed" | "no_shot" | "not_proofread" | "invalid_gallery" | "no_gallery" | "no_sheet" | "stale_revision" | "no_report" | "changed" | "outcome_changed" | "needs_acceptance" | "gone" | "no_such_point" | "already_current" | "unauthorized" | "not_found" | "conflict" | "archived" | "invalid_request" | "no_sources_configured" | "source_unavailable" | "report_unavailable" | "composition_unavailable" | "review_unreadable" | "internal_error";
 
 export function json(data: unknown, status = 200, headers?: HeadersInit) {
   const result = new Headers(headers);

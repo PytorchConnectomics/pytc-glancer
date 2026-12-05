@@ -7,3 +7,5 @@ dist/
 node_modules/
 *.tsbuildinfo
 __pycache__/
+.agent/design/*/scratch/
+.agent/design/*/state/

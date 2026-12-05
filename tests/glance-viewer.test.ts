@@ -50,7 +50,7 @@ function iframeSrc() { return document.querySelector("iframe")?.getAttribute("sr
 function decodedState() { return JSON.parse(decodeURIComponent(iframeSrc().split("#!")[1] ?? "{}")) as typeof state; }
 
 test("the framed viewer reloads with a class's segments when its pie slice is clicked", async () => {
-  const dom = new JSDOM("<!doctype html><html><body><div id=app></div></body></html>", { url: "https://mind.example/study/fixture-study/glance/key" });
+  const dom = new JSDOM("<!doctype html><html><body><div id=app></div></body></html>", { url: "https://mind.example/study/fixture-study/glance/key?tools=all" });
   for (const [name, value] of Object.entries({ window: dom.window, document: dom.window.document, navigator: dom.window.navigator, HTMLElement: dom.window.HTMLElement, Event: dom.window.Event, MouseEvent: dom.window.MouseEvent })) {
     Object.defineProperty(globalThis, name, { configurable: true, value });
   }
@@ -73,13 +73,17 @@ test("the framed viewer reloads with a class's segments when its pie slice is cl
   // The viewer is framed in-app, pointed at the glance's own stored state.
   assert.ok(iframeSrc().startsWith("https://neuroglancer-demo.appspot.com#!"));
   assert.deepEqual(decodedState().layers[1].segments, []);
+  assert.equal(document.querySelector("iframe")?.getAttribute("allow"), "fullscreen; local-network 'src'; local-network-access 'src'");
+  const direct = [...document.querySelectorAll<HTMLAnchorElement>("a")].find(a => a.textContent?.includes("Open 3D viewer"));
+  assert.equal(direct?.getAttribute("href"), iframeSrc());
+  assert.equal(direct?.getAttribute("rel"), "noopener noreferrer");
   // The report is only fetched once its panel is opened.
   assert.equal(asked.filter((path) => path.endsWith("/report")).length, 0);
 
   // Assert the rail's contents, not its length: a new panel should not have
   // to touch this test.
   assert.deepEqual([...document.querySelectorAll(".rail-button")].map((entry) => entry.getAttribute("title")),
-    ["Glance details", "Semantic classes", "Quality control", "History", "Saved state", "Study figures"]);
+    ["Saved views", "Glance details", "Semantic classes", "Quality control", "History", "Saved state", "Study figures"]);
   await act(async () => { click(dom, rail("Semantic classes")); });
   await settle();
   assert.deepEqual(asked.filter((path) => path.endsWith("/report")), ["/api/glances/key/report"]);
@@ -117,7 +121,7 @@ test("the framed viewer reloads with a class's segments when its pie slice is cl
 });
 
 test("the saved-state panel renames the glance and changes which layers load", async () => {
-  const dom = new JSDOM("<!doctype html><html><body><div id=app></div></body></html>", { url: "https://mind.example/study/fixture-study/glance/key" });
+  const dom = new JSDOM("<!doctype html><html><body><div id=app></div></body></html>", { url: "https://mind.example/study/fixture-study/glance/key?tools=all" });
   for (const [name, value] of Object.entries({ window: dom.window, document: dom.window.document, navigator: dom.window.navigator, HTMLElement: dom.window.HTMLElement, Event: dom.window.Event, MouseEvent: dom.window.MouseEvent })) {
     Object.defineProperty(globalThis, name, { configurable: true, value });
   }
@@ -165,7 +169,7 @@ test("the saved-state panel renames the glance and changes which layers load", a
  * `Unexpected token '<', "<!DOCTYPE "... is not valid JSON` -- the parser's
  * complaint, with neither the status nor the call that failed. */
 test("an HTML answer to the report call is reported as one, not as a parse failure", async () => {
-  const dom = new JSDOM("<!doctype html><html><body><div id=app></div></body></html>", { url: "https://mind.example/study/fixture-study/glance/key" });
+  const dom = new JSDOM("<!doctype html><html><body><div id=app></div></body></html>", { url: "https://mind.example/study/fixture-study/glance/key?tools=all" });
   for (const [name, value] of Object.entries({ window: dom.window, document: dom.window.document, navigator: dom.window.navigator, HTMLElement: dom.window.HTMLElement, Event: dom.window.Event, MouseEvent: dom.window.MouseEvent })) {
     Object.defineProperty(globalThis, name, { configurable: true, value });
   }
@@ -198,7 +202,7 @@ test("an HTML answer to the report call is reported as one, not as a parse failu
 /* Two segmentations of one volume, one layer per pipeline variant. The report
  * describes the first; its segment ids name different objects in the second. */
 test("a selection drives the segmentation the report names, not its sibling", async () => {
-  const dom = new JSDOM("<!doctype html><html><body><div id=app></div></body></html>", { url: "https://mind.example/study/fixture-study/glance/key" });
+  const dom = new JSDOM("<!doctype html><html><body><div id=app></div></body></html>", { url: "https://mind.example/study/fixture-study/glance/key?tools=all" });
   for (const [name, value] of Object.entries({ window: dom.window, document: dom.window.document, navigator: dom.window.navigator, HTMLElement: dom.window.HTMLElement, Event: dom.window.Event, MouseEvent: dom.window.MouseEvent })) {
     Object.defineProperty(globalThis, name, { configurable: true, value });
   }
@@ -240,7 +244,7 @@ test("a selection drives the segmentation the report names, not its sibling", as
 /* A real panel round-trip complements the queue tests: deferred GETs exercise
  * the generation guard where responses actually enter React state. */
 test("rollback ignores an older GET and a failed refresh keeps the panels read-only until Reload", async () => {
-  const dom = new JSDOM("<div id='app'></div>", { url: "https://mind.example" });
+  const dom = new JSDOM("<div id='app'></div>", { url: "https://mind.example/?tools=all" });
   for (const [name, value] of Object.entries({ window: dom.window, document: dom.window.document, navigator: dom.window.navigator, HTMLElement: dom.window.HTMLElement, Event: dom.window.Event, MouseEvent: dom.window.MouseEvent, IS_REACT_ACT_ENVIRONMENT: true })) {
     Object.defineProperty(globalThis, name, { configurable: true, value });
   }
@@ -289,7 +293,7 @@ test("rollback ignores an older GET and a failed refresh keeps the panels read-o
 });
 
 test("rejection updates pie and stepper once, survives refreshed state, and restore to absence clears both", async () => {
-  const dom = new JSDOM("<div id=app></div>", { url: "https://mind.example" });
+  const dom = new JSDOM("<div id=app></div>", { url: "https://mind.example/?tools=all" });
   for (const [name, value] of Object.entries({ window: dom.window, document: dom.window.document, navigator: dom.window.navigator, HTMLElement: dom.window.HTMLElement, Event: dom.window.Event, MouseEvent: dom.window.MouseEvent, IS_REACT_ACT_ENVIRONMENT: true })) {
     Object.defineProperty(globalThis, name, { configurable: true, value });
   }
@@ -355,7 +359,7 @@ test("rejection updates pie and stepper once, survives refreshed state, and rest
 });
 
 test("the tool panel collapses to its rail and a rail icon reopens it, without reloading the viewer", async () => {
-  const dom = new JSDOM("<!doctype html><html><body><div id=app></div></body></html>", { url: "https://mind.example/study/fixture-study/glance/key" });
+  const dom = new JSDOM("<!doctype html><html><body><div id=app></div></body></html>", { url: "https://mind.example/study/fixture-study/glance/key?tools=all" });
   for (const [name, value] of Object.entries({ window: dom.window, document: dom.window.document, navigator: dom.window.navigator, HTMLElement: dom.window.HTMLElement, Event: dom.window.Event, MouseEvent: dom.window.MouseEvent, localStorage: dom.window.localStorage })) {
     Object.defineProperty(globalThis, name, { configurable: true, value });
   }
