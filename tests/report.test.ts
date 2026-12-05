@@ -28,7 +28,11 @@ test("a glance's report location comes from its image layer, inside a configured
   assert.throws(() => datasetFromState(stateWith(IMAGE.replace("example_bucket", "someone_elses_bucket")), config), /not a configured source/);
   assert.throws(() => datasetFromState(stateWith(IMAGE.replace("clip_percentile_1_99", "..")), config), /\.\./);
   assert.throws(() => datasetFromState({ layers: [{ type: "segmentation", source: IMAGE }] }, config), /no OME-Zarr image layer/);
-  assert.throws(() => datasetFromState(stateWith("https://example.com/sample.zarr"), config), /gs\+ngauth/);
+  assert.equal(datasetFromState(stateWith("https://example.com/sample.zarr"), config).dataset, "sample_seg");
+  assert.throws(() => datasetFromState({ layers: [{ type: "image", source: "https://example.com/sample.zarr" }] }, config), /gs\+ngauth/);
+  const externalSeg = stateWith("https://example.com/sample.zarr");
+  externalSeg.layers[1].source = IMAGE.replace("example_bucket", "someone_elses_bucket");
+  assert.throws(() => datasetFromState(externalSeg, config), /not a configured source/);
 });
 
 const reference = datasetFromState(stateWith(IMAGE), config);

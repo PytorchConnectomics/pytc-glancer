@@ -85,7 +85,11 @@ export function datasetFromState(state: unknown, config: AppConfig): DatasetRef 
   const image = Array.isArray(layers) ? layers.find((layer) => (layer as Record<string, unknown> | null)?.type === "image") : undefined;
   const raw = layerSourceUrl(image);
   if (!raw) throw new Error("This glance has no OME-Zarr image layer, so it names no dataset to report on.");
-  const { source, bucket, path } = layerLocation(raw, config, "The image layer");
+  // For externally hosted EM, use the configured segmentation as the report
+  // anchor. An explicit gs+ngauth image still takes precedence and is validated.
+  const seg = Array.isArray(layers) ? layers.find((layer) => (layer as Record<string, unknown> | null)?.type === "segmentation" && SOURCE_PATTERN.test(layerSourceUrl(layer) ?? "")) : undefined;
+  const anchor = SOURCE_PATTERN.test(raw) ? raw : layerSourceUrl(seg) ?? raw;
+  const { source, bucket, path } = layerLocation(anchor, config, anchor === raw ? "The image layer" : "The segmentation layer");
   const parts = path.split("/");
   const leaf = parts.pop() as string;
   const dataset = leaf.endsWith(".zarr") ? leaf.slice(0, -".zarr".length) : leaf;
