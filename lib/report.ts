@@ -26,7 +26,7 @@ const FIGURE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".svg"];
 const AXES = new Set(["z", "y", "x"]);
 // zarr:// is present on states the app generates from a path; states imported
 // from a pasted viewer URL carry the bare gs+ngauth form.
-const SOURCE_PATTERN = /^(?:zarr:\/\/)?gs\+ngauth\+https:\/\/[^/\s|]+\/([^|\s]+)/;
+const SOURCE_PATTERN = /^(?:(?:zarr:\/\/)?gs\+ngauth\+https:\/\/[^/\s|]+\/|precomputed:\/\/https:\/\/storage\.googleapis\.com\/)([^|\s]+)/;
 
 export interface DatasetRef { source: SourceConfig; bucket: string; dataset: string; directory: string; }
 export interface LayerLocation { source: SourceConfig; bucket: string; path: string; }

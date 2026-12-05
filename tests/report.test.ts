@@ -29,6 +29,9 @@ test("a glance's report location comes from its image layer, inside a configured
   assert.throws(() => datasetFromState(stateWith(IMAGE.replace("clip_percentile_1_99", "..")), config), /\.\./);
   assert.throws(() => datasetFromState({ layers: [{ type: "segmentation", source: IMAGE }] }, config), /no OME-Zarr image layer/);
   assert.equal(datasetFromState(stateWith("https://example.com/sample.zarr"), config).dataset, "sample_seg");
+  const publicSeg = stateWith("https://example.com/sample.zarr");
+  publicSeg.layers[1].source = "precomputed://https://storage.googleapis.com/example_bucket/lab/project/clip_percentile_1_99/sample_seg/";
+  assert.equal(datasetFromState(publicSeg, config).dataset, "sample_seg");
   assert.throws(() => datasetFromState({ layers: [{ type: "image", source: "https://example.com/sample.zarr" }] }, config), /gs\+ngauth/);
   const externalSeg = stateWith("https://example.com/sample.zarr");
   externalSeg.layers[1].source = IMAGE.replace("example_bucket", "someone_elses_bucket");
