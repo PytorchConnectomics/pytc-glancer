@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mergeEdits, summarizeEdits, setClass, keepClass, reject, usePipeline, deriveEdits, compareViews } from "../lib/edits";
+import { mergeEdits, summarizeEdits, setClass, keepClass, reject, usePipeline } from "../lib/edits";
 import { emptyReview } from "../lib/review";
 import type { ErrorReport, ReportSegment } from "../lib/report";
 function segment(id: string, voxels: number | null): ReportSegment {
@@ -63,18 +63,6 @@ test("multiple rejects do not resurrect empty classes; unknown counts stay appro
   assert.deepEqual(merged.report.classes.map((c) => c.segment_ids), [[], []]);
   assert.deepEqual(merged.uncounted, ["12", "20", "21"]);
 });
-test("derivation and view comparison include membership, totals, volume and labels", () => {
-  const pipeline = fixture();
-  const current = mergeEdits(pipeline, { "10": { verdict: "reassign", class: "dendrite_like", to: "glia_like", at: 1 }, "11": { verdict: "reject", class: null, to: null, at: 1 } }).report;
-  const derived = deriveEdits(current, pipeline, 42);
-  assert.equal(derived.edits["10"].at, 42); assert.equal(derived.edits["11"].verdict, "reject");
-  assert.deepEqual(compareViews(current, mergeEdits(pipeline, derived.edits).report), { classes: [], total_voxels: [800, 800] });
-  assert.deepEqual(deriveEdits(pipeline, pipeline, 42), { edits: {}, cannotExpress: [] });
-  assert.deepEqual(deriveEdits(pipeline, current, 42).cannotExpress, ["11"]);
-  const changed = structuredClone(pipeline); changed.classes[0].labels = 42; changed.classes[0].volume_um3 = 0;
-  assert.equal(compareViews(pipeline, changed).classes.length, 1);
-});
-
 test("setClass restores rejected ids with null provenance and complete operation results", (t) => {
   t.mock.method(Date, "now", () => 42);
   const report = fixture(), review = emptyReview();

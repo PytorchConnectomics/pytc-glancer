@@ -105,14 +105,6 @@ for (const order of ["review-first", "report-first"]) test(`concurrent ${order} 
   assert.deepEqual(parseReview(await unpackBody(latest.body)), parseReview(review));
 });
 
-test("removed correction endpoint returns 410 without writes", async () => {
-  const db = new TestD1().seed(state);
-  await ok(api(db, "report", "PUT", report));
-  const before = snapshot(db);
-  await ok(api(db, "correct", "POST", { report, review }), 410);
-  assert.equal(snapshot(db), before);
-});
-
 test("packed and plain baseline reviews restore into plain current JSON, and rollback can be undone", async () => {
   const db = baseline();
   const first = (await listing(db)).entries[0];
@@ -140,7 +132,7 @@ test("restoring absent report deletes current row and keeps the existing GET fal
   try { await ok(api(db, "report"), 404); } finally { globalThis.fetch = oldFetch; }
 });
 
-test("rejected restores and foreign-account history/correction requests leave all rows unchanged", async () => {
+test("rejected restores and foreign-account history requests leave all rows unchanged", async () => {
   const db = baseline();
   await listing(db);
   const point = (await listing(db)).entries[0].point;
@@ -148,13 +140,12 @@ test("rejected restores and foreign-account history/correction requests leave al
     const before = snapshot(db); await ok(api(db, "restore", "POST", body), status); assert.equal(snapshot(db), before);
   }
   const foreign = { id: "foreign", label: "Foreign" };
-  for (const [route, method, body] of [["versions", "GET", undefined], ["restore", "POST", { point }], ["correct", "POST", { report, review }]] as const) {
+  for (const [route, method, body] of [["versions", "GET", undefined], ["restore", "POST", { point }]] as const) {
     const before = snapshot(db); await ok(api(db, route, method, body, foreign), 404); assert.equal(snapshot(db), before);
   }
   db.sqlite.exec("UPDATE studies SET archived_at=1");
   const before = snapshot(db);
   await ok(api(db, "restore", "POST", { point }), 410);
-  await ok(api(db, "correct", "POST", { report, review }), 410);
   assert.equal(snapshot(db), before);
 });
 
@@ -198,7 +189,6 @@ test("packed report ceiling accepts just under and rejects over without writing"
   await ok(api(db, "report", "PUT", under));
   const before = snapshot(db);
   await ok(api(db, "report", "PUT", over), 413);
-  await ok(api(db, "correct", "POST", { report: over, review }), 410);
   assert.equal(snapshot(db), before);
 });
 

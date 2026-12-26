@@ -1,18 +1,16 @@
 import { resolveViews, viewHash, viewInputs, frameCurrent, validateUserView, canonical as viewCanonical } from "./views";
 import { STRUCTURES } from "./structures";
 import { parseGallery, validateSheet, isStale, MAX_GALLERY_BYTES } from "./gallery";
-import { mergeEdits, summarizeEdits, deriveEdits, compareViews } from "./edits";
+import { mergeEdits, summarizeEdits } from "./edits";
 import { summarizeReport, summarizeReview, summaryJson, type HistoryState } from "./history";
 import type { Actor } from "./accounts";
 import type { AppConfig } from "./config";
-import { metadataStoreFor, parseServiceAccount, readObject } from "./gcs";
+import { parseServiceAccount, readObject } from "./gcs";
 import { parseNeuroglancerUrl, publicOrigin, shareableLink, shortKey, validateState } from "./glance";
 import { bodyObject, failure, json, rejectUnknown } from "./http";
 import { compositionCandidates, parseComposition, segmentationsFromState } from "./composition";
-import { datasetFromState, figureObjectName, parseReport, reportObjectName } from "./report";
+import { datasetFromState, datasetLabel, figureObjectName, parseReport, reportObjectName } from "./report";
 import { MAX_REVIEW_BYTES, emptyReview, parseReview, reviewIsEmpty } from "./review";
-import { generateStateFromStore } from "./omezarr/generate";
-import { resolveSourcePath } from "./sources";
 import { routeRoadmaps } from "./roadmaps";
 
 interface StudyRow {
@@ -144,12 +142,6 @@ async function patchStudy(request: Request, db: D1Database, actor: Actor, identi
   } catch (error) { return failure("invalid_request", error instanceof Error ? error.message : String(error), 422); }
 }
 
-async function listSources(request: Request, db: D1Database) {
-  const include = new URL(request.url).searchParams.get("include_inactive") === "1";
-  const result = await db.prepare(`SELECT * FROM data_sources ${include ? "" : "WHERE active = 1"} ORDER BY label COLLATE NOCASE, id`).all();
-  return json(result.results);
-}
-
 function optionalGlanceText(value: unknown, name: string, max: number) {
   if (value === undefined || value === null || value === "") return null;
   if (typeof value !== "string") throw new Error(`${name} must be a string.`);
@@ -164,56 +156,27 @@ function validateShortName(value: unknown) {
   return name;
 }
 
-async function createGlance(request: Request, db: D1Database, config: AppConfig, gcsKey: string | undefined, actor: Actor) {
+async function createGlance(request: Request, db: D1Database, config: AppConfig, actor: Actor) {
   try {
     const body = await bodyObject(request);
-    rejectUnknown(body, ["study_id", "url", "source_id", "path", "title", "short_name"]);
+    rejectUnknown(body, ["study_id", "url", "title", "short_name"]);
     if (typeof body.study_id !== "string" || !body.study_id) throw new Error("study_id is required.");
     const study = await db.prepare("SELECT id, archived_at FROM studies WHERE id = ? AND account_id = ?").bind(body.study_id, actor.id).first<{ id: string; archived_at: number | null }>();
     if (!study) return failure("not_found", "No such study.", 404);
     if (study.archived_at !== null) return failure("archived", "Unarchive the study before adding a glance.", 410);
-    const hasUrl = Object.prototype.hasOwnProperty.call(body, "url");
-    const hasPath = Object.prototype.hasOwnProperty.call(body, "path");
-    if (hasUrl === hasPath) throw new Error("Supply exactly one of url or path.");
-    if (hasUrl && (typeof body.url !== "string" || !body.url.trim())) throw new Error("url must be a non-empty string.");
-    if (hasPath && (typeof body.path !== "string" || !body.path.trim())) throw new Error("path must be a non-empty string.");
+    if (typeof body.url !== "string" || !body.url.trim()) throw new Error("url must be a non-empty string.");
     const title = optionalGlanceText(body.title, "title", 200);
     const name = validateShortName(body.short_name);
-    let state: Record<string, unknown>;
-    let urlBase: string;
-    let sourceId: string | null = null;
-    let sourcePath: string | null = null;
-
-    if (hasUrl) {
-      if (body.source_id !== undefined) throw new Error("source_id is only valid with path.");
-      const parsed = await parseNeuroglancerUrl(String(body.url), publicOrigin(request), db, config);
-      state = parsed.state;
-      urlBase = parsed.urlBase;
-    } else {
-      if (!config.sources.length) return failure("no_sources_configured", "No OME-Zarr sources are configured; URL import remains available.", 422);
-      if (typeof body.source_id !== "string" || !body.source_id) throw new Error("source_id is required with path.");
-      const configured = config.sources.find((source) => source.id === body.source_id);
-      const active = configured ? await db.prepare("SELECT active FROM data_sources WHERE id = ?").bind(configured.id).first<{ active: number }>() : null;
-      if (!configured || !active?.active) throw new Error("source_id is unknown or inactive.");
-      const account = parseServiceAccount(gcsKey);
-      if (!account) return failure("source_unavailable", "GCS_SA_KEY is missing or unparseable; paste-based creation remains available.", 503);
-      sourceId = configured.id;
-      sourcePath = resolveSourcePath(configured, String(body.path));
-      const layerSource = `zarr://gs+ngauth+${configured.ngauth_base}/${configured.bucket}/${sourcePath}`;
-      try { state = await generateStateFromStore(layerSource, await metadataStoreFor(configured, sourcePath, account)); }
-      catch (error) { return failure("source_unavailable", error instanceof Error ? error.message : String(error), 503); }
-      urlBase = config.defaultViewerUrl;
-    }
-
+    const { state, urlBase } = await parseNeuroglancerUrl(body.url, publicOrigin(request), db, config);
     validateState(state);
     const serialized = JSON.stringify(state);
     const id = crypto.randomUUID();
     const key = shortKey();
     const now = Date.now();
-    await db.prepare(`INSERT INTO glances (id,study_id,source_id,short_key,short_name,title,url_base,state,source_path,position,archived_at,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(position),0)+1 FROM glances WHERE study_id=?),NULL,?,?)`)
-      .bind(id, study.id, sourceId, key, name, title, urlBase, serialized, sourcePath, study.id, now, now).run();
-    return json({ id, study_id: study.id, source_id: sourceId, short_key: key, short_name: name, title, url_base: urlBase, state, source_path: sourcePath, position: await glancePosition(db, key), archived_at: null, created_at: now, updated_at: now, shareable_link: shareableLink(urlBase, publicOrigin(request), key, name) }, 201);
+    await db.prepare(`INSERT INTO glances (id,study_id,short_key,short_name,title,url_base,state,position,archived_at,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,(SELECT COALESCE(MAX(position),0)+1 FROM glances WHERE study_id=?),NULL,?,?)`)
+      .bind(id, study.id, key, name, title, urlBase, serialized, study.id, now, now).run();
+    return json({ id, study_id: study.id, source_id: null, short_key: key, short_name: name, title, url_base: urlBase, state, source_path: null, position: await glancePosition(db, key), archived_at: null, created_at: now, updated_at: now, shareable_link: shareableLink(urlBase, publicOrigin(request), key, name) }, 201);
   } catch (error) {
     if (String(error).includes("UNIQUE constraint failed")) return failure("conflict", "Could not allocate a unique glance key.", 409);
     return failure("invalid_request", error instanceof Error ? error.message : String(error), 422);
@@ -300,7 +263,7 @@ async function storedReport(db: D1Database, config: AppConfig, actor: Actor, key
   if (!glance) return null;
   const row = await db.prepare("SELECT body FROM glance_reports WHERE glance_id = ?").bind(glance.id).first<{ body: string }>();
   if (!row) return null;
-  return parseReport(await unpackBody(row.body), datasetFromState(JSON.parse(glance.state), config));
+  return parseReport(await unpackBody(row.body), datasetLabel(JSON.parse(glance.state), config));
 }
 
 async function putGlanceReport(request: Request, db: D1Database, config: AppConfig, actor: Actor, key: string) {
@@ -314,7 +277,7 @@ async function putGlanceReport(request: Request, db: D1Database, config: AppConf
   let report;
   try {
     // Parse before storing so a malformed upload fails here, not on every read.
-    report = parseReport(body, datasetFromState(JSON.parse(glance.state), config));
+    report = parseReport(body, datasetLabel(JSON.parse(glance.state), config));
   } catch (error) { return failure("invalid_request", error instanceof Error ? error.message : String(error), 422); }
   const packed = await packReport(body);
   if (packed.length > MAX_STORED_REPORT_BYTES) return failure("invalid_request", `The report compresses to ${packed.length} bytes, past the ${MAX_STORED_REPORT_BYTES} a stored row can hold.`, 413);
@@ -467,100 +430,6 @@ async function reportOverlay(db: D1Database, glance: string, report: ReturnType<
   const merged = mergeEdits(report, review.class_review), summary = summarizeEdits(merged);
   return { ...merged.report, merged: true, edits: { ...summary, inactive: summary.inactive.slice(0, 500), inactive_total: summary.inactive.length }, ...(edits_error ? { edits_error } : {}) };
 }
-async function versionReport(db: D1Database, actor: Actor, key: string, point: string) {
-  const glance = await resolveGlance(db, actor, key);
-  if (!glance) return failure("not_found", "No such glance.", 404);
-  const row = await db.prepare("SELECT body,source,created_at FROM glance_versions WHERE glance_id = ? AND id = ? AND kind = 'report' AND present = 1")
-    .bind(glance.id, Number(point)).first<{ body: string; source: string; created_at: number }>();
-  if (!row) return failure("not_found", "No such report version.", 404);
-  return json({ body: await unpackBody(row.body), source: row.source, created_at: row.created_at });
-}
-async function unbakeGlance(request: Request, db: D1Database, config: AppConfig, actor: Actor, key: string) {
-  const glance = await resolveGlance(db, actor, key);
-  if (!glance) return failure("not_found", "No such glance.", 404);
-  if (glance.study_archived_at !== null) return failure("archived", "Unarchive the study before migrating its report.", 410);
-  let body, pipeline, packed: string;
-  try {
-    body = await request.json() as { pipeline: string; base: { kind: string; detail: string }; apply?: boolean; derived_at?: number; expect?: string; expect_outcome?: string; accept?: boolean };
-    if (typeof body.pipeline !== "string") throw new Error("pipeline must be the exact report JSON text.");
-    if (!body.base || !["history", "file", "gcs"].includes(body.base.kind) || typeof body.base.detail !== "string") throw new Error("A pipeline base is required.");
-    if (new TextEncoder().encode(body.pipeline).length > MAX_REPORT_BYTES) return failure("invalid_request", "Report exceeds its size limit.", 413);
-    pipeline = parseReport(body.pipeline, datasetFromState(JSON.parse(glance.state), config));
-    packed = await packBody(body.pipeline);
-    if (packed.length > MAX_STORED_REPORT_BYTES) return failure("invalid_request", "Packed report exceeds its size limit.", 413);
-  } catch (error) { return failure("invalid_request", String(error), 422); }
-  /* One SELECT pins both current resources and their history, even when a
-   * proofreading write coalesces into an existing version in the same ms. */
-  const pinned = await db.prepare(`SELECT
-    (SELECT body FROM glance_reports WHERE glance_id = ?) AS report,
-    (SELECT updated_at FROM glance_reports WHERE glance_id = ?) AS report_at,
-    (SELECT body FROM glance_reviews WHERE glance_id = ?) AS review,
-    (SELECT updated_at FROM glance_reviews WHERE glance_id = ?) AS review_at,
-    (SELECT MAX(id) FROM glance_versions WHERE glance_id = ? AND kind = 'report') AS report_id,
-    (SELECT MAX(id) FROM glance_versions WHERE glance_id = ? AND kind = 'review') AS review_id`)
-    .bind(...Array(6).fill(glance.id)).first<{ report: string | null; report_at: number | null; review: string | null; review_at: number | null; report_id: number | null; review_id: number | null }>();
-  if (!pinned?.report) return failure("no_report", "No stored report to migrate.", 409);
-  const derived_at = body.derived_at ?? Date.now();
-  if (!Number.isSafeInteger(derived_at) || derived_at < 0 || (body.apply && body.derived_at === undefined)) return failure("invalid_request", "derived_at is required for apply and must be an epoch in milliseconds.", 422);
-  let current, review, mergedReview, derivation;
-  try {
-    current = parseReport(await unpackBody(pinned.report), datasetFromState(JSON.parse(glance.state), config));
-    review = pinned.review ? parseReview(pinned.review) : emptyReview();
-    derivation = deriveEdits(current, pipeline, derived_at);
-    const candidate = { ...review, class_review: { ...derivation.edits, ...review.class_review } };
-    const raw = JSON.stringify(candidate);
-    mergedReview = parseReview(raw);
-    if (new TextEncoder().encode(raw).length > MAX_REVIEW_BYTES) throw new Error("Merged review exceeds its byte limit.");
-  } catch (error) { return failure("invalid_request", String(error), 422); }
-  const difference = compareViews(mergeEdits(current, review.class_review).report, mergeEdits(pipeline, mergedReview.class_review).report);
-  const state = await sha(canonical(pinned));
-  const outcome = await sha(canonical({ state, pipeline: await sha(body.pipeline), review: mergedReview, difference, cannot_express: derivation.cannotExpress }));
-  const clean = !difference.classes.length && difference.total_voxels[0] === difference.total_voxels[1] && !derivation.cannotExpress.length;
-  const result = { base: body.base, derived_at, derived: Object.entries(derivation.edits).map(([id, edit]) => ({ id, from: edit.class, to: edit.verdict === "reject" ? "rejected" : edit.to })), cannot_express: derivation.cannotExpress, difference, state, outcome, clean };
-  if (!body.apply) return json(result);
-  if (body.expect !== state) return failure("changed", "Glance changed since the plan; re-plan.", 409);
-  if (body.expect_outcome !== outcome) return failure("outcome_changed", "Candidate differs from the reviewed plan; re-plan.", 409);
-  if (!clean && body.accept !== true) return failure("needs_acceptance", "View would change; review the differences and explicitly accept.", 409);
-  const operation = crypto.randomUUID(), now = Date.now();
-  const rawReview = reviewIsEmpty(mergedReview) ? null : JSON.stringify(mergedReview);
-  const packedReview = rawReview === null ? "" : await packBody(rawReview);
-  /* Each statement checks the pinned rows inside the transaction. Subsequent
-   * guards recognize only this operation's preceding writes; no other writer
-   * can run between statements in D1's atomic batch. Body guards also catch
-   * same-timestamp review coalescing. No compensating writes are necessary. */
-  function guard(stage: number): { sql: string; values: (string | number | null)[] } {
-    const values: (string | number | null)[] = [];
-    const checks: string[] = [];
-    for (const kind of ["report", "review"] as const) {
-      const ownVersion = stage >= (kind === "report" ? 1 : 2);
-      checks.push(`(SELECT MAX(id) FROM glance_versions WHERE glance_id = ? AND kind = '${kind}') IS ${ownVersion ? `(SELECT MAX(id) FROM glance_versions WHERE glance_id = ? AND kind = '${kind}' AND operation = ?)` : "?"}`);
-      values.push(glance!.id, ...(ownVersion ? [glance!.id, operation] : [pinned![`${kind}_id`]]));
-      const ownRow = kind === "report" && stage >= 3;
-      checks.push(`(SELECT updated_at FROM glance_${kind === "report" ? "reports" : "reviews"} WHERE glance_id = ?) IS ?`);
-      values.push(glance!.id, ownRow ? now : pinned![`${kind}_at`]);
-      checks.push(`(SELECT body FROM glance_${kind === "report" ? "reports" : "reviews"} WHERE glance_id = ?) IS ?`);
-      values.push(glance!.id, ownRow ? packed : pinned![kind]);
-    }
-    if (stage) { checks.push("changes() = 1"); }
-    return { sql: checks.join(" AND "), values };
-  }
-  const reportGuard = guard(0), reviewGuard = guard(1), currentReportGuard = guard(2), currentReviewGuard = guard(3);
-  const version = (kind: string, value: string, present: number, summary: string, g: ReturnType<typeof guard>) => db.prepare(`INSERT INTO glance_versions
-    (glance_id,operation,kind,source,author,present,body,summary,created_at,updated_at)
-    SELECT ?,?,?,'ingest',?,?,?,?,?,? WHERE ${g.sql}`).bind(glance.id, operation, kind, actor.id, present, value, summary, now, now, ...g.values);
-  const results = await db.batch([
-    version("report", packed, 1, summaryJson(summarizeReport(pipeline)), reportGuard),
-    version("review", packedReview, Number(rawReview !== null), summaryJson(summarizeReview(mergedReview)), reviewGuard),
-    db.prepare(`UPDATE glance_reports SET body = ?, updated_at = ? WHERE glance_id = ? AND ${currentReportGuard.sql}`).bind(packed, now, glance.id, ...currentReportGuard.values),
-    rawReview === null
-      ? db.prepare(`DELETE FROM glance_reviews WHERE glance_id = ? AND ${currentReviewGuard.sql}`).bind(glance.id, ...currentReviewGuard.values)
-      : db.prepare(`INSERT INTO glance_reviews (glance_id,body,created_at,updated_at) SELECT ?,?,?,? WHERE ${currentReviewGuard.sql}
-          ON CONFLICT(glance_id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at`).bind(glance.id, rawReview, now, now, ...currentReviewGuard.values)
-  ]);
-  if (!results[0].meta.changes) return failure("changed", "Glance changed since the plan; re-plan.", 409);
-  return json({ ...result, applied: true, operation });
-}
-
 interface VersionRow { id: number; kind: "report" | "review"; present: number; body: string; summary: string | null; }
 interface PointRow { point: number; operation: string; source: string; author: string; started_at: number; ended_at: number; kinds: string; restored_from: number | null; restored_from_at: number | null; }
 /* Bodies are deliberately absent from ordinary listing queries. Only the two
@@ -583,7 +452,7 @@ async function hydrateBaseline(db: D1Database, glance: { id: string; state: stri
     let summary;
     try {
       summary = row.kind === "report"
-        ? row.present ? summarizeReport(parseReport(await unpackBody(row.body), datasetFromState(JSON.parse(glance.state), config))) : null
+        ? row.present ? summarizeReport(parseReport(await unpackBody(row.body), datasetLabel(JSON.parse(glance.state), config))) : null
         : summarizeReview(row.present ? parseReview(await unpackBody(row.body)) : emptyReview());
     } catch {
       /* A damaged baseline must not hide the other restore points. Cache the
@@ -639,7 +508,7 @@ async function restoreGlance(request: Request, db: D1Database, config: AppConfig
      * are always plain JSON. Absence never goes through the report parser. */
     if (reportRow?.present) {
       const raw = await unpackBody(reportRow.body);
-      report = parseReport(raw, datasetFromState(JSON.parse(glance.state), config));
+      report = parseReport(raw, datasetLabel(JSON.parse(glance.state), config));
       packed = reportRow.body.startsWith(PACKED) ? reportRow.body : await packBody(raw);
       if (new TextEncoder().encode(raw).length > MAX_REPORT_BYTES || packed.length > MAX_STORED_REPORT_BYTES) throw new Error("Stored report exceeds its size limit.");
     }
@@ -908,7 +777,6 @@ async function routeApi(request: Request, db: D1Database, config: AppConfig, act
   if (parts[1] === "glances" && parts.length === 4 && parts[3] === "gallery" && request.method === "PUT") return putGallery(request, db, actor, segment(parts[2]));
   if (parts[1] === "glances" && parts.length === 6 && parts[3] === "gallery" && parts[4] === "sheets" && request.method === "GET") return gallerySheet(request, db, actor, segment(parts[2]), segment(parts[5]));
   if (parts[1] === "session" && parts.length === 2 && request.method === "GET") return json(actor, 200, { "Cache-Control": "no-store" });
-  if (parts[1] === "sources" && parts.length === 2 && request.method === "GET") return listSources(request, db);
   const roadmap = await routeRoadmaps(request, db, config, actor, parts);
   if (roadmap) return roadmap;
   if (parts[1] === "studies" && parts.length === 2) {
@@ -919,18 +787,12 @@ async function routeApi(request: Request, db: D1Database, config: AppConfig, act
     if (request.method === "GET") return getStudy(request, db, actor, segment(parts[2]));
     if (request.method === "PATCH") return patchStudy(request, db, actor, segment(parts[2]));
   }
-  if (parts[1] === "glances" && parts.length === 2 && request.method === "POST") return createGlance(request, db, config, gcsKey, actor);
+  if (parts[1] === "glances" && parts.length === 2 && request.method === "POST") return createGlance(request, db, config, actor);
   if (parts[1] === "glances" && parts.length === 3 && request.method === "PATCH") return patchGlance(request, db, actor, segment(parts[2]));
   if (parts[1] === "glances" && parts.length === 4) {
     if (parts[3] === "versions" && request.method === "GET") return listVersions(request, db, config, actor, segment(parts[2]));
-    if (parts[3] === "correct" && request.method === "POST") {
-      if (!await resolveGlance(db, actor, segment(parts[2]))) return failure("not_found", "No such glance.", 404);
-      return failure("gone", "Correct the report was removed: edits now apply automatically. Reload the page.", 410);
-    }
-    if (parts[3] === "unbake" && request.method === "POST") return unbakeGlance(request, db, config, actor, segment(parts[2]));
     if (parts[3] === "restore" && request.method === "POST") return restoreGlance(request, db, config, actor, segment(parts[2]));
   }
-  if (parts[1] === "glances" && parts.length === 6 && parts[3] === "versions" && parts[5] === "report" && request.method === "GET") return versionReport(db, actor, segment(parts[2]), parts[4]);
   if (parts[1] === "glances" && parts.length === 4 && parts[3] === "report" && request.method === "PUT") return putGlanceReport(request, db, config, actor, segment(parts[2]));
   if (parts[1] === "glances" && parts.length === 4 && parts[3] === "report" && request.method === "GET") return getGlanceReport(request, db, config, gcsKey, actor, segment(parts[2]));
   if (parts[1] === "glances" && parts.length === 6 && parts[3] === "report" && parts[4] === "figures" && request.method === "GET") return getGlanceFigure(db, config, gcsKey, actor, segment(parts[2]), parts[5]);

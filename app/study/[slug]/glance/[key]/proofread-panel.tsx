@@ -54,12 +54,14 @@ export default function ProofreadPanel({ report, classId, onClassChange, onSelec
   const merged = useMemo(() => supplied ?? mergeEdits(report, verdicts), [supplied, report, verdicts]);
   const shown = merged.report;
   const filed = merged.pipelineClass;
+  /* A report that asks a question names the classes that answer it. */
+  const choices = (report.choices ?? []).flatMap((id) => report.classes.filter((entry) => entry.id === id));
   const reviewable = shown.classes.filter((entry) => entry.segments.length);
   if (merged.rejected.length) reviewable.push({ id: "__rejected", label: "Rejected", voxels: 0, volume_um3: null, labels: null, note: null, margin_label: null, segment_ids: merged.rejected.map((s) => s.id), segments: merged.rejected.map((s) => s.segment) });
   const active = reviewable.find((entry) => entry.id === classId) ?? reviewable[0] ?? null;
   const isRejected = active?.id === "__rejected";
   const targetSelect = useRef<HTMLSelectElement>(null);
-  const [ordering, setOrdering] = useState<Ordering>("margin");
+  const [ordering, setOrdering] = useState<Ordering>(report.choices ? "report" : "margin");
   /* A pasted list of segments to send to one class together: bare ids, or a
    * Neuroglancer link or state, whose switched-on segments are the list. */
   const [batchDraft, setBatchDraft] = useState("");
@@ -107,6 +109,8 @@ export default function ProofreadPanel({ report, classId, onClassChange, onSelec
   }, [grouped, groupKey, pageStart, current?.id, active?.id]);
 
   useEffect(() => { setIndex(0); setPage(0); }, [active?.id, ordering, size]);
+  // A question is answered with the number keys, so they should work without a click first.
+  useEffect(() => { if (choices.length) stepper.current?.focus({ preventScroll: true }); }, []);
 
   if (!reviewable.length) return <p className="panel-note">This report lists no per-segment records, so there is nothing to step through. Regenerate it with <code>scripts/make_error_report.py</code>.</p>;
 
@@ -158,10 +162,16 @@ export default function ProofreadPanel({ report, classId, onClassChange, onSelec
       if (event.target !== stepper.current) return;
       if (event.key === "ArrowRight") { event.preventDefault(); grouped ? setPage(Math.min(pages - 1, pageIndex + 1)) : step(1); }
       if (event.key === "ArrowLeft") { event.preventDefault(); grouped ? setPage(Math.max(0, pageIndex - 1)) : step(-1); }
+      const choice = choices[Number(event.key) - 1];
+      if (choice) { event.preventDefault(); retarget(choice.id); }
+      if (choices.length) return;
       // Keys act on the same segment or page as the visible controls.
       const verdict = VERDICTS.find((entry) => entry.key === event.key.toLowerCase());
       if (verdict && (!isRejected || verdict.id === "reject")) { event.preventDefault(); judge(verdict.id); }
     }} tabIndex={0}>
+
+    {choices.length > 0 && <div className="answer-list">{choices.map((entry, at) => <button key={entry.id} type="button" className="secondary"
+      disabled={entry.id === active?.id} onClick={() => retarget(entry.id)}>{entry.label}{at < 9 && <kbd>{at + 1}</kbd>}</button>)}</div>}
 
     <label className="panel-field">Class
       <select value={active?.id ?? ""} onChange={(event) => onClassChange(event.target.value)}>
@@ -224,19 +234,19 @@ export default function ProofreadPanel({ report, classId, onClassChange, onSelec
       <button className="secondary" type="button" disabled={position >= ordered.length - 1} onClick={() => step(1)}>Next →</button>
     </div>}
     <div className="review-controls verdict-row">
-      {!isRejected && <button type="button" className="secondary" title={`Keep as ${active?.label}, even if a later report changes it`} onClick={() => judge("keep")}>Keep <kbd>K</kbd></button>}
+      {!choices.length && <>{!isRejected && <button type="button" className="secondary" title={`Keep as ${active?.label}, even if a later report changes it`} onClick={() => judge("keep")}>Keep <kbd>K</kbd></button>}
       <button type="button" className="secondary" onClick={() => judge("reject")}>Reject <kbd>R</kbd></button>
-      {!isRejected && <button type="button" className="secondary" onClick={() => judge("reassign")}>Reassign <kbd>A</kbd></button>}
-      {actionIds().some((id) => verdicts[id]) && <button type="button" className="text-button" onClick={() => onReviewChange(usePipeline(review, actionIds()))}>Use the pipeline&apos;s class</button>}
+      {!isRejected && <button type="button" className="secondary" onClick={() => judge("reassign")}>Reassign <kbd>A</kbd></button>}</>}
+      {actionIds().some((id) => verdicts[id]) && <button type="button" className="text-button" onClick={() => onReviewChange(usePipeline(review, actionIds()))}>{choices.length ? "Clear the answer" : <>Use the pipeline&apos;s class</>}</button>}
     </div>
-    {!isRejected && <label className="panel-field">{grouped ? `Reassign all ${groupSegments.length} to` : "Reassign to"}
+    {!isRejected && !choices.length && <label className="panel-field">{grouped ? `Reassign all ${groupSegments.length} to` : "Reassign to"}
       <select ref={targetSelect} value="" onChange={(event) => retarget(event.target.value)}>
         <option value="">Choose a class</option>
         {report.classes.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}{actionIds().every((id) => filed.get(id) === entry.id) ? " (pipeline)" : ""}</option>)}
       </select>
     </label>}
     <p className="panel-note">
-      Focus this panel and use ← → to {grouped ? "change page; K keeps, R rejects, and A focuses the class selector for the page" : "step, K to keep, R to reject, A to choose a class"}. {integers.format(decided)} of {integers.format(ordered.length)} judged in this class.
+      Focus this panel and use ← → to {grouped ? "change page; K keeps, R rejects, and A focuses the class selector for the page" : choices.length ? "step, and the number keys to answer" : "step, K to keep, R to reject, A to choose a class"}. {integers.format(decided)} of {integers.format(ordered.length)} judged in this class.
       {saveError ? ` Not saved: ${saveError}` : " Saved to the glance as you go."}
     </p>
 

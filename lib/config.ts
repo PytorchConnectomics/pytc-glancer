@@ -9,7 +9,6 @@ export interface SourceConfig {
 export interface AppConfig {
   sources: SourceConfig[];
   viewerOrigins: string[];
-  defaultViewerUrl: string;
   publicState: boolean;
   /** tldraw licence key for the Roadmaps canvas; tldraw needs one on a public https host. */
   tldrawLicenseKey: string | null;
@@ -18,7 +17,6 @@ export interface AppConfig {
 interface ConfigEnv {
   PYTC_GLANCER_SOURCES?: string;
   PYTC_GLANCER_VIEWER_ORIGINS?: string;
-  PYTC_GLANCER_DEFAULT_VIEWER_URL?: string;
   PYTC_GLANCER_PUBLIC_STATE?: string;
   PYTC_GLANCER_TLDRAW_LICENSE_KEY?: string;
 }
@@ -92,10 +90,5 @@ export function parseConfig(env: ConfigEnv): AppConfig {
   const viewerValues = (env.PYTC_GLANCER_VIEWER_ORIGINS ?? "https://neuroglancer-demo.appspot.com").split(",").map((value) => value.trim()).filter(Boolean);
   if (!viewerValues.length) throw new Error("PYTC_GLANCER_VIEWER_ORIGINS must contain at least one origin");
   const viewerOrigins = [...new Set(viewerValues.map((value) => parseViewerOrigin(value, "PYTC_GLANCER_VIEWER_ORIGINS")))];
-  const defaultRaw = env.PYTC_GLANCER_DEFAULT_VIEWER_URL ?? "https://neuroglancer-demo.appspot.com";
-  let defaultUrl: URL;
-  try { defaultUrl = new URL(defaultRaw); } catch { throw new Error("PYTC_GLANCER_DEFAULT_VIEWER_URL is not a valid URL"); }
-  if (defaultUrl.protocol !== "https:" || defaultUrl.username || defaultUrl.password || defaultUrl.search || defaultUrl.hash) throw new Error("PYTC_GLANCER_DEFAULT_VIEWER_URL must be https with no query, fragment, or userinfo");
-  if (!viewerOrigins.includes(defaultUrl.origin)) throw new Error("PYTC_GLANCER_DEFAULT_VIEWER_URL origin is not in PYTC_GLANCER_VIEWER_ORIGINS");
-  return { sources: parseSources(env.PYTC_GLANCER_SOURCES), viewerOrigins, defaultViewerUrl: defaultUrl.toString().replace(/\/$/, ""), publicState: env.PYTC_GLANCER_PUBLIC_STATE !== "false", tldrawLicenseKey: env.PYTC_GLANCER_TLDRAW_LICENSE_KEY?.trim() || null };
+  return { sources: parseSources(env.PYTC_GLANCER_SOURCES), viewerOrigins, publicState: env.PYTC_GLANCER_PUBLIC_STATE !== "false", tldrawLicenseKey: env.PYTC_GLANCER_TLDRAW_LICENSE_KEY?.trim() || null };
 }

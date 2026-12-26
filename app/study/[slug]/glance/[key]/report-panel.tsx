@@ -13,6 +13,7 @@ export interface AxonRecord { id: string; class: string | null; length_um: numbe
 export interface ErrorReport {
   dataset: string; generated_at: string | null; segmentation: string | null; voxel_volume_um3: number | null;
   notes: string | null; total_voxels: number; classes: ReportClass[]; figures: ReportFigure[]; axons: AxonRecord[];
+  choices?: string[];
 }
 /* `centroid_um` moves the camera; the panel cannot convert it to viewer
  * coordinates itself, because the voxel size lives on the glance state. */

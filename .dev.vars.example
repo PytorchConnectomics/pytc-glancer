@@ -8,7 +8,6 @@ PYTC_GLANCER_ACCOUNTS=[{"id":"default","label":"PyTorch Connectomics","password"
 PYTC_GLANCER_PASSWORD=
 PYTC_GLANCER_PUBLIC_STATE=true
 PYTC_GLANCER_VIEWER_ORIGINS=https://neuroglancer-demo.appspot.com
-PYTC_GLANCER_DEFAULT_VIEWER_URL=https://neuroglancer-demo.appspot.com
 PYTC_GLANCER_SOURCES=[{"id":"example_bucket","label":"Example bucket","bucket":"example_bucket","prefix":"","ngauth_base":"https://ngauth.example.org"}]
 
 # tldraw licence key for the Roadmaps canvas. Not needed on localhost; required

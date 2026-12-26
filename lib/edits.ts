@@ -115,29 +115,3 @@ export function reject(review: GlanceReview, merged: MergeOutcome, ids: string[]
   }
   return { review: next, unknown };
 }
-export interface Derivation { edits: Record<string, ClassVerdict>; cannotExpress: string[]; }
-export function deriveEdits(current: ErrorReport, pipeline: ErrorReport, now: number): Derivation {
-  const before = mergeEdits(current, {}).pipelineClass, base = mergeEdits(pipeline, {}).pipelineClass;
-  const edits: Record<string, ClassVerdict> = {}, cannotExpress: string[] = [];
-  for (const id of [...new Set([...before.keys(), ...base.keys()])].sort()) {
-    const cur = before.get(id), pipe = base.get(id);
-    if (!pipe) cannotExpress.push(id);
-    else if (!cur) edits[id] = { verdict: "reject", class: pipe, to: null, at: now };
-    else if (cur !== pipe) edits[id] = { verdict: "reassign", class: pipe, to: cur, at: now };
-  }
-  return { edits, cannotExpress };
-}
-export interface ViewDifference { class: string; missing: string[]; extra: string[]; voxels: [number, number];
-  volume_um3: [number | null, number | null]; labels: [number | null, number | null]; }
-export function compareViews(before: ErrorReport, after: ErrorReport): { classes: ViewDifference[]; total_voxels: [number, number] } {
-  const classes: ViewDifference[] = [];
-  for (const id of [...new Set([...before.classes, ...after.classes].map((c) => c.id))].sort()) {
-    const a = before.classes.find((c) => c.id === id), b = after.classes.find((c) => c.id === id);
-    const ids = (c: ReportClass | undefined) => new Set(c ? [...c.segment_ids, ...c.segments.map((s) => s.id)] : []);
-    const left = ids(a), right = ids(b);
-    const diff: ViewDifference = { class: id, missing: [...left].filter((s) => !right.has(s)).sort(), extra: [...right].filter((s) => !left.has(s)).sort(),
-      voxels: [a?.voxels ?? 0, b?.voxels ?? 0], volume_um3: [a?.volume_um3 ?? null, b?.volume_um3 ?? null], labels: [a?.labels ?? null, b?.labels ?? null] };
-    if (diff.missing.length || diff.extra.length || diff.voxels[0] !== diff.voxels[1] || diff.volume_um3[0] !== diff.volume_um3[1] || diff.labels[0] !== diff.labels[1]) classes.push(diff);
-  }
-  return { classes, total_voxels: [before.total_voxels, after.total_voxels] };
-}

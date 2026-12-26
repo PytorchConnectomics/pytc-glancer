@@ -46,6 +46,8 @@ export interface AxonRecord { id: string; class: string | null; length_um: numbe
 export interface ErrorReport {
   dataset: string; generated_at: string | null; segmentation: string | null; voxel_volume_um3: number | null;
   notes: string | null; total_voxels: number; classes: ReportClass[]; figures: ReportFigure[]; axons: AxonRecord[];
+  /** Set when the report asks a question (`notes`): the classes that answer it. */
+  choices?: string[];
 }
 
 function layerSourceUrl(layer: unknown): string | null {
@@ -96,6 +98,11 @@ export function datasetFromState(state: unknown, config: AppConfig): DatasetRef 
   if (!DATASET_PATTERN.test(dataset)) throw new Error("The image layer names no usable dataset.");
   const prefix = parts.join("/");
   return { source, bucket, dataset, directory: [prefix, `${dataset}${REPORT_DIRECTORY_SUFFIX}`].filter(Boolean).join("/") };
+}
+
+/** The dataset name for a report stored in the app, which may describe a volume hosted anywhere. */
+export function datasetLabel(state: unknown, config: AppConfig) {
+  try { return datasetFromState(state, config); } catch { return { dataset: "report" }; }
 }
 
 export function reportObjectName(reference: DatasetRef) { return `${reference.directory}/${REPORT_OBJECT}`; }
@@ -229,7 +236,7 @@ function parseAxons(value: unknown): AxonRecord[] {
   return axons;
 }
 
-export function parseReport(raw: string, reference: DatasetRef): ErrorReport {
+export function parseReport(raw: string, reference: { dataset: string }): ErrorReport {
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw new Error(`${REPORT_OBJECT} is not valid JSON.`); }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`${REPORT_OBJECT} must be a JSON object.`);
@@ -265,6 +272,9 @@ export function parseReport(raw: string, reference: DatasetRef): ErrorReport {
     };
   });
 
+  const choices = body.choices;
+  if (choices !== undefined && !(Array.isArray(choices) && choices.length && choices.every((id) => seen.has(id)))) fieldError("choices", "must list ids of this report's classes");
+
   const rawFigures = body.figures ?? [];
   if (!Array.isArray(rawFigures)) fieldError("figures", "must be an array");
   if (rawFigures.length > MAX_FIGURES) fieldError("figures", `must hold at most ${MAX_FIGURES} entries`);
@@ -283,6 +293,6 @@ export function parseReport(raw: string, reference: DatasetRef): ErrorReport {
     voxel_volume_um3: optionalNumber(body.voxel_volume_um3, "voxel_volume_um3"),
     notes: optionalText(body.notes, "notes", 2000),
     total_voxels: declaredTotal === null ? classes.reduce((sum, entry) => sum + entry.voxels, 0) : Math.round(declaredTotal),
-    classes, figures, axons: parseAxons(body.axons)
+    classes, figures, axons: parseAxons(body.axons), ...(choices ? { choices: choices as string[] } : {})
   };
 }

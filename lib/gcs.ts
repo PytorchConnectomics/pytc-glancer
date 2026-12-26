@@ -1,5 +1,3 @@
-import type { SourceConfig } from "./config";
-import { MetadataOnlyStore } from "./omezarr/store";
 
 interface ServiceAccount { client_email: string; private_key: string; token_uri?: string; }
 interface CachedToken { identity: string; value: string; expiresAt: number; }
@@ -49,11 +47,6 @@ export async function mintAccessToken(account: ServiceAccount, fetcher: typeof f
   return data.access_token;
 }
 
-export async function metadataStoreFor(source: SourceConfig, finalPath: string, account: ServiceAccount, fetcher: typeof fetch = fetch) {
-  const accessToken = await mintAccessToken(account, fetcher);
-  return new MetadataOnlyStore({ bucket: source.bucket, rootPath: finalPath, accessToken, fetcher });
-}
-
 async function cappedBody(response: Response, limit: number, what: string) {
   const declared = Number(response.headers.get("Content-Length"));
   if (Number.isFinite(declared) && declared > limit) throw new Error(`${what} exceeds the ${limit} byte limit.`);
@@ -76,10 +69,8 @@ async function cappedBody(response: Response, limit: number, what: string) {
 
 /** Read one named object; null when it is absent.
  *
- * Published reports and their figures are named objects, which the Zarr store
- * deliberately refuses: its allowlist exists to keep chunk keys unreachable,
- * and widening it would weaken that guarantee. Callers name the object from a
- * validated dataset reference, never from raw request input.
+ * Callers name the object from a validated dataset reference, never from raw
+ * request input.
  *
  * A null account reads anonymously, for deployments that publish reports
  * openly instead of holding a key. That is strictly less capable than the

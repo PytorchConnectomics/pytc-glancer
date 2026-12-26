@@ -2,9 +2,7 @@
 import handler from "vinext/server/app-router-entry";
 import { handleApi } from "../lib/api";
 import { parseConfig } from "../lib/config";
-import { syncSources } from "../lib/sources";
 import { failure, json } from "../lib/http";
-import { parseServiceAccount } from "../lib/gcs";
 import { DEFAULT_ACTOR, accountFromSession, accountsFromEnv, actorOf, authenticate, sessionValue, type Account } from "../lib/accounts";
 import { env as workerEnv } from "cloudflare:workers";
 
@@ -19,10 +17,6 @@ const startupConfig = parseConfig(workerEnv);
 /* Accounts are read once, like the rest of the configuration: adding one is an
  * operator action followed by a restart, not something a request can change. */
 const startupAccounts = accountsFromEnv(workerEnv);
-if (startupConfig.sources.length && !parseServiceAccount(workerEnv.GCS_SA_KEY)) {
-  console.warn("pytc_glancer: GCS_SA_KEY is missing or unparseable; OME-Zarr path creation is unavailable, but URL import remains enabled.");
-}
-
 function readCookie(request: Request, name: string) {
   for (const part of (request.headers.get("Cookie") ?? "").split(";")) {
     const separator = part.indexOf("=");
@@ -144,7 +138,6 @@ const worker = {
       // JSON, and a throw here would otherwise leave the runtime to answer with
       // an error page of its own.
       try {
-        await syncSources(env.DB, config, env.PYTC_GLANCER_SOURCES ?? "");
         return await handleApi(request, env.DB, config, actor, env.GCS_SA_KEY);
       } catch (error) {
         console.error("pytc_glancer: unhandled API error", error);

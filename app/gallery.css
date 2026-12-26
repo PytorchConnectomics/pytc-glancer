@@ -1,25 +1,4 @@
-.gallery-layout { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
-.gallery-list { border: 1px solid var(--line); border-radius: .8rem; background: var(--panel); padding: .75rem; max-height: 75vh; overflow: auto; }
-.gallery-list h2 { color: var(--muted); font-size: .8rem; margin: 1rem .4rem .4rem; }
-.gallery-list h2:first-child { margin-top: .25rem; }
-.gallery-list h2 small { font-size: inherit; }
-.gallery-volume { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .35rem; text-align: left; width: 100%; padding: .65rem; border: 1px solid transparent; border-radius: .55rem; background: transparent; color: var(--text); cursor: pointer; }
-.gallery-volume:hover, .gallery-volume[aria-current] { background: var(--panel-2); border-color: #344858; }
-.gallery-volume small { width: 100%; color: var(--muted); font-size: .72rem; }
 .gallery-badge { color: #efc681; font-size: .7rem; text-transform: uppercase; }
-.gallery-composition { display: flex; width: 100%; height: .38rem; overflow: hidden; border-radius: 1rem; background: #34404b; }
-.gallery-composition > span { flex: 0 0 auto; }
-.gallery-composition.stale { opacity: .55; position: relative; }
-.gallery-composition.stale::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(135deg, transparent 0 3px, #ffffff88 3px 4px); }
-.gallery-detail { min-width: 0; }
-.gallery-detail-heading { display: flex; justify-content: space-between; gap: 1rem; align-items: start; margin-bottom: 1.2rem; }
-.gallery-detail-heading h2 { margin: .2rem 0; }
-.gallery-detail-heading p { color: var(--muted); margin: .4rem 0; }
-.gallery-detail-heading .gallery-stale { color: #efc681; }
-.gallery-toggle { display: flex; white-space: nowrap; padding: .2rem; border: 1px solid var(--line); border-radius: .6rem; }
-.gallery-toggle legend { color: var(--muted); font-size: .7rem; padding: 0 .25rem; }
-.gallery-toggle button { color: var(--muted); background: transparent; border: 0; border-radius: .35rem; padding: .3rem .6rem; cursor: pointer; }
-.gallery-toggle button[aria-pressed="true"] { background: #344858; color: var(--text); }
 .gallery-columns { display: flex; gap: .75rem; align-items: start; overflow-x: auto; padding-bottom: .8rem; }
 .gallery-column { width: 192px; flex: 0 0 192px; }
 .gallery-column header { min-height: 8rem; padding: .75rem; background: var(--panel-2); border-radius: .7rem .7rem 0 0; }
@@ -39,8 +18,7 @@
 .gallery-caption { display: flex; justify-content: space-between; gap: .4rem; align-items: center; padding: .35rem .5rem; font-size: .7rem; }
 .gallery-caption span { overflow: hidden; text-overflow: ellipsis; }
 .gallery-caption button { white-space: nowrap; color: var(--muted); background: none; border: 0; padding: .2rem; font-size: inherit; cursor: pointer; }
-.gallery-empty-classes { color: var(--muted); font-size: .85rem; }
-@media (max-width: 700px) { .gallery-layout { grid-template-columns: minmax(0, 1fr); }.gallery-list { max-height: 18rem; }.gallery-detail-heading { flex-direction: column; }.gallery-column { width: 160px; flex-basis: 160px; } }
+@media (max-width: 700px) {.gallery-column { width: 160px; flex-basis: 160px; } }
 @media (max-width: 600px) {
   .home-topbar { height: auto; min-height: 4.5rem; flex-wrap: wrap; padding: .75rem 0; row-gap: .75rem; }
   .home-topbar .home-tabs { order: 2; flex: 0 0 100%; min-width: 0; margin-left: 0; }
@@ -62,8 +40,6 @@
 .gallery-row-header { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-bottom: .8rem; }
 .gallery-row-header > div { flex: 1 1 20rem; }
 .gallery-row-header h3 { margin: 0; }.gallery-row-header p { color: var(--muted); font-size: .8rem; margin: .3rem 0; }
-.gallery-view-column { width: 240px; flex-basis: 240px; }
-.gallery-view-column .gallery-picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .gallery-table-wrap { overflow-x: auto; }.gallery-table { border-collapse: collapse; width: 100%; }.gallery-table th, .gallery-table td { padding: .7rem; border-bottom: 1px solid var(--line); text-align: left; }.gallery-table td small { display: block; color: var(--muted); }
 .gallery-table button { border: 0; padding: 0; background: transparent; color: var(--cyan); text-align: left; cursor: pointer; }
 .saved-view { width: 100%; min-width: 0; }

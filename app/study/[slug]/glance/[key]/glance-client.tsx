@@ -44,6 +44,7 @@ const GLYPHS: Record<string, ReactNode> = {
   semantic: <><path d="M12 3a9 9 0 1 0 9 9h-9z" /><path d="M14.4 2.6A9 9 0 0 1 21.4 9.6h-7z" /></>,
   statistics: <><path d="M4 20h16" /><path d="M6.5 20v-6" /><path d="M10.5 20V8" /><path d="M14.5 20v-9" /><path d="M18.5 20v-4" /></>,
   edit: <><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z" /><path d="M13.5 7.5l3 3" /></>,
+  question: <><circle cx="12" cy="12" r="9" /><path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.3c-.8.4-1.2 1-1.2 1.8" /><path d="M12 16.6v.4" /></>,
   classes: <><path d="M12 3a9 9 0 1 0 9 9h-9z" /><path d="M14.4 2.6A9 9 0 0 1 21.4 9.6h-7z" /></>,
   quality: <><circle cx="8.6" cy="9" r="4.2" /><circle cx="8.6" cy="9" r="1.2" /><path d="M12.4 10.9c2.4 1 3.9 2.8 4.6 5.4" /><path d="M21 13.2c-2.6.2-4.6 1.4-6 3.6" /><path d="M6 13.6c-.9 2-1.6 3.7-2 5.1" /></>,
   collapse: <><rect x="3" y="4.5" width="18" height="15" rx="2" /><path d="M15 4.5v15" /><path d="M8 9.5l2.5 2.5L8 14.5" /></>,
@@ -67,6 +68,7 @@ const TABS = [
  * filtering the batch the viewer shows. The full tool set above (details,
  * proofreading, quality control, history, saved state, figures) stays one URL
  * flag away, `?tools=all`, for the people who maintain the glance. */
+const QUESTION_TAB = { id: "question", label: "Question" } as const;
 const RESULT_TABS = [
   { id: "views", label: "Saved views" },
   { id: "classes", label: "Semantic classes" },
@@ -75,10 +77,10 @@ const RESULT_TABS = [
 ] as const;
 const REPORT_TABS = new Set(["semantic", "figures", "quality", "classes", "statistics", "edit"]);
 /* Leaving these drops the viewer selection; the results tabs share theirs. */
-const REVIEW_TABS = new Set(["semantic", "quality"]);
+const REVIEW_TABS = new Set(["semantic", "quality", "question"]);
 /* Results read the report with the reader's class corrections applied, so they wait for the review too. */
 const NEEDS_REVIEW = new Set(["semantic", "quality", "classes", "statistics", "edit"]);
-type TabId = (typeof TABS)[number]["id"] | (typeof RESULT_TABS)[number]["id"];
+type TabId = typeof QUESTION_TAB.id | (typeof TABS)[number]["id"] | (typeof RESULT_TABS)[number]["id"];
 
 /* Collapsing is a reader's layout choice, not part of the glance, so it lives
  * in this browser only and every glance opens with the same panel width. */
@@ -135,7 +137,9 @@ export default function GlanceClient({ slug, shortKey }: { slug: string; shortKe
     setAllTools(true); setTab("details");
   }, []);
   useEffect(() => { const id = new URLSearchParams(window.location.search).get("view"); if (id) { setRequestedView(id); setTab("views"); } }, []);
-  const tabs: readonly { id: TabId; label: string }[] = allTools ? TABS : RESULT_TABS;
+  const tabs: readonly { id: TabId; label: string }[] = allTools ? TABS : report?.choices ? [QUESTION_TAB, ...RESULT_TABS] : RESULT_TABS;
+  // A glance that asks something opens on the question.
+  useEffect(() => { if (report?.choices && !allTools) setTab((now) => now === "classes" ? "question" : now); }, [report]);
   function toggleCollapsed() {
     const next = !collapsed;
     setCollapsed(next);
@@ -295,7 +299,9 @@ export default function GlanceClient({ slug, shortKey }: { slug: string; shortKe
     <div className="viewer-body">
       <section className="viewer-frame" aria-label="Neuroglancer viewer">
         {viewerUrl
-          ? <iframe key={selected ? `${selected.id}:${selected.segments.length}` : "all"} src={viewerUrl} title={`Neuroglancer view of ${heading}`} allow="fullscreen; local-network 'src'; local-network-access 'src'" referrerPolicy="no-referrer" />
+          ? /* Every view gets a new frame. Changing the address of a live one is unreliable: Neuroglancer rewrites its own
+             address as it settles, which can silently cancel the move and leave the wrong segment on screen. */
+            <iframe key={viewerUrl} src={viewerUrl} title={`Neuroglancer view of ${heading}`} allow="fullscreen; local-network 'src'; local-network-access 'src'" referrerPolicy="no-referrer" />
           : <div className="empty-panel"><p>{error ? "Glance unavailable" : glance && !baseState ? "This glance's stored state is not readable." : "Loading viewer…"}</p></div>}
       </section>
 
@@ -326,7 +332,11 @@ export default function GlanceClient({ slug, shortKey }: { slug: string; shortKe
           <div hidden={tab === "views"}>
           {!allTools && (reportLoading ? <p className="panel-note">Loading the results…</p>
             : reportError ? <p className="panel-note">{reportError}</p>
-            : report && merged && review ? <>
+            : report && merged && review ? tab === "question" ? <>
+              {report.notes && <p className="question-text">{report.notes}</p>}
+              <ProofreadPanel readOnly={!!gate || uploading || !!study?.archived_at} report={report} classId={reviewClass} onClassChange={setReviewClass} onSelect={setSelected}
+                review={review} onReviewChange={saveReview} merged={merged} saveError={reviewError} />
+            </> : <>
               <ResultsPanel report={merged.report} view={tab === "statistics" ? "statistics" : tab === "edit" ? "edit" : "classes"} onSelect={setSelected}
                 layout={layout} onLayout={setLayout} />
               {tab === "edit" && <ClassEditPanel shortKey={shortKey} report={report} merged={merged} review={review}

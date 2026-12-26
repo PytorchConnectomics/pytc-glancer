@@ -45,7 +45,7 @@ async function settle() {
 
 test("mounted clients expose enabled, wired controls without registering a global tool", async () => {
   const serverHtml = renderToStaticMarkup(createElement(StudyClient, { slug: study.slug }));
-  for (const placeholderLeak of ["Inline rename", "Add glance", "Show archived", "Paste Neuroglancer URL", "From zarr path", "thumbnail-placeholder", "Title (optional)", "Short name (optional)"]) {
+  for (const placeholderLeak of ["Inline rename", "Add glance", "Show archived", "thumbnail-placeholder", "Title (optional)", "Short name (optional)"]) {
     assert.doesNotMatch(serverHtml, new RegExp(placeholderLeak.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
 
@@ -77,7 +77,6 @@ test("mounted clients expose enabled, wired controls without registering a globa
     requests.push({ path: url.pathname, method, body });
     if (url.pathname === "/api/studies" && method === "GET") return Response.json([study]);
     if (url.pathname === `/api/studies/${study.slug}` && method === "GET") return Response.json(study);
-    if (url.pathname === "/api/sources" && method === "GET") return Response.json([{ id: "source", label: "Fixture source", bucket: "fixture-bucket", prefix: "datasets" }]);
     if (url.pathname === `/api/studies/${study.id}` && method === "PATCH") return Response.json({ ...study, archived_at: Date.now() });
     if (url.pathname === "/api/glances" && method === "POST") return Response.json({ ok: true }, { status: 201 });
     throw new Error(`Unexpected fetch: ${method} ${url.pathname}`);
@@ -108,14 +107,10 @@ test("mounted clients expose enabled, wired controls without registering a globa
   await act(async () => { button("Add glance").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
   const dialog = document.querySelector("dialog");
   assert.ok(dialog?.hasAttribute("open"));
-  assert.equal(button("Paste Neuroglancer URL").disabled, false);
-  assert.equal(button("From zarr path").disabled, false);
   const forms = [...document.querySelectorAll<HTMLFormElement>("form.tab-panel")];
-  assert.equal(forms.length, 2);
+  assert.equal(forms.length, 1);
   assert.equal(forms[0].querySelectorAll('input[name="title"]').length, 1);
   assert.equal(forms[0].querySelectorAll('input[name="short_name"]').length, 1);
-  assert.equal(forms[1].querySelectorAll('input[name="title"]').length, 1);
-  assert.equal(forms[1].querySelectorAll('input[name="short_name"]').length, 1);
   assert.equal(forms[0].querySelector<HTMLInputElement>('input[name="title"]')?.disabled, false);
 
   const urlInput = forms[0].querySelector<HTMLTextAreaElement>('textarea[name="url"]')!;
@@ -129,12 +124,6 @@ test("mounted clients expose enabled, wired controls without registering a globa
   assert.equal(document.querySelectorAll(".inline-error").length, 0, "a successful glance submit must not surface an inline error");
   assert.equal(dialog?.hasAttribute("open"), false, "a successful glance submit must close the dialog");
 
-  await act(async () => { button("Add glance").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); button("From zarr path").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
-  assert.equal(forms[1].getAttribute("aria-hidden"), "false");
-  for (const control of forms[1].querySelectorAll('select, input')) assert.equal((control as HTMLInputElement | HTMLSelectElement).disabled, false);
-  assert.equal(forms[1].querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, false);
-
-  (dialog as HTMLDialogElement).close();
   await act(async () => { button("Archive").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); await new Promise((resolve) => setTimeout(resolve, 0)); });
   assert.ok(requests.some((request) => request.path === `/api/studies/${study.id}` && request.method === "PATCH" && request.body?.archived === true));
 

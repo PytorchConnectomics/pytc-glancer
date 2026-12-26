@@ -75,12 +75,6 @@
   color: inherit;
   text-decoration: none;
 }
-.volumes-root .app-shell {
-  width: min(1580px, 100%);
-  min-height: 100vh;
-  margin: 0 auto;
-  padding: 0 24px;
-}
 .volumes-root .topbar {
   position: sticky;
   top: 0;
@@ -141,32 +135,6 @@
   font-size: 10px;
   letter-spacing: .13em;
   text-transform: uppercase;
-}
-.volumes-root .topnav {
-  display: flex;
-  align-items: center;
-  gap: 30px;
-  color: var(--muted);
-  font-size: 13px;
-}
-.volumes-root .topnav a {
-  position: relative;
-  padding: 31px 0 29px;
-  transition: color .2s ease;
-}
-.volumes-root .topnav a:hover,
-.volumes-root .topnav a:focus-visible,
-.volumes-root .topnav a.active {
-  color: var(--ink);
-}
-.volumes-root .topnav a.active::after {
-  position: absolute;
-  right: 0;
-  bottom: -1px;
-  left: 0;
-  height: 2px;
-  content: "";
-  background: var(--accent);
 }
 .volumes-root .species-switch {
   display: flex;
@@ -668,17 +636,6 @@
   background: var(--accent);
   box-shadow: 0 0 8px var(--accent);
 }
-.volumes-root .schematic-note {
-  position: absolute;
-  right: 23px;
-  bottom: 19px;
-  z-index: 3;
-  margin: 0;
-  color: #506170;
-  font-size: 8px;
-  letter-spacing: .07em;
-  text-transform: uppercase;
-}
 .volumes-root .detail-panel {
   display: flex;
   flex-direction: column;
@@ -701,8 +658,7 @@
   justify-content: space-between;
   gap: 12px;
 }
-.volumes-root .modality-badge,
-.volumes-root .viewer-badge {
+.volumes-root .modality-badge {
   display: inline-flex;
   align-items: center;
   width: max-content;
@@ -1263,9 +1219,6 @@
 .volumes-root .topbar {
     grid-template-columns: 1fr auto;
   }
-.volumes-root .topnav {
-    display: none;
-  }
 .volumes-root .workspace {
     grid-template-columns: 240px minmax(400px, 1fr);
   }
@@ -1314,9 +1267,6 @@
   }
 }
 @media (max-width: 850px) {
-.volumes-root .app-shell {
-    padding: 0 14px;
-  }
 .volumes-root .topbar {
     min-height: 68px;
   }
@@ -1383,9 +1333,6 @@
   }
 }
 @media (max-width: 560px) {
-.volumes-root .app-shell {
-    padding: 0 9px;
-  }
 .volumes-root .topbar {
     min-height: 64px;
   }
@@ -1434,9 +1381,6 @@
 .volumes-root .map-readout {
     bottom: 16px;
     left: 16px;
-  }
-.volumes-root .schematic-note {
-    display: none;
   }
 .volumes-root .catalog-heading {
     align-items: flex-start;
@@ -1487,7 +1431,6 @@
 /* A `position: fixed` grid overlay drawn from inside a tab would sit over the
  * whole viewport, including the Studies tab. pytc_glancer paints its own page. */
 .volumes-root::before { content: none; }
-.volumes-root .app-shell { width: 100%; min-height: 0; padding: 0; }
 .volumes-root .intro { padding-top: 0; }
 
 /* --- The Allen Reference Atlas map ----------------------------------------
