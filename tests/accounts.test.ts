@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_ACCOUNT_ID, accountFromSession, accountsFromEnv, authenticate, parseAccounts, sessionValue } from "../lib/accounts";
+import { DEFAULT_ACCOUNT_ID, accountFromSession, accountsFromEnv, actorFromSession, authenticate, guestSessionValue, parseAccounts, sessionValue } from "../lib/accounts";
+import { handleApi } from "../lib/api";
+import { parseConfig } from "../lib/config";
 
 const ACCOUNTS = [
   { id: "default", label: "PyTorch Connectomics", password: "first-secret" },
@@ -48,4 +50,21 @@ test("a session cookie proves one account, and stops proving it when the passwor
   assert.equal(await accountFromSession(cookie, [{ ...ACCOUNTS[1], password: "rotated" }]), null);
   assert.equal(await accountFromSession("", ACCOUNTS), null);
   assert.equal(await accountFromSession("labb.nonsense", ACCOUNTS), null);
+});
+
+test("only an open account has guests, and a guest cannot write", async () => {
+  const [shared] = parseAccounts('[{"id":"public","password":"third-secret","open":true}]');
+  assert.throws(() => parseAccounts('[{"id":"public","password":"x","open":"yes"}]'), /open must be/);
+  const accounts = [...ACCOUNTS, shared];
+  const guest = await actorFromSession(guestSessionValue(shared), accounts);
+  assert.deepEqual(guest, { id: "public", label: "public", guest: true });
+  assert.deepEqual(await actorFromSession(await sessionValue(shared), accounts), { id: "public", label: "public" });
+  assert.equal(await actorFromSession(guestSessionValue(ACCOUNTS[0]), accounts), null);
+  assert.equal(await actorFromSession(guestSessionValue(shared), [{ ...shared, open: false }]), null);
+  // No database is supplied: a refused write must never reach one.
+  for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+    const response = await handleApi(new Request("https://glancer.example/api/studies", { method }), undefined as never, parseConfig({}), guest!);
+    assert.equal(response.status, 403);
+    assert.equal((await response.json() as { error: string }).error, "read_only");
+  }
 });

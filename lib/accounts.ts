@@ -11,6 +11,9 @@ export interface Account {
   id: string;
   label: string;
   password: string;
+  /** Anyone may look around at `/<id>` without the password. Changing anything
+   *  still needs it. */
+  open?: boolean;
 }
 
 /** The account a request acts as. Carries no secret, so it can travel into the
@@ -18,6 +21,8 @@ export interface Account {
 export interface Actor {
   id: string;
   label: string;
+  /** Came in without the password: may read, may not write. */
+  guest?: true;
 }
 
 /* The account that owns everything created before accounts existed: the
@@ -43,7 +48,7 @@ export function parseAccounts(raw: string | undefined): Account[] {
     const entry = `[${index}]`;
     if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) issue(entry, "expected an object");
     const item = candidate as Record<string, unknown>;
-    const allowed = new Set(["id", "label", "password"]);
+    const allowed = new Set(["id", "label", "password", "open"]);
     const unknown = Object.keys(item).find((key) => !allowed.has(key));
     if (unknown) issue(entry, `unknown field ${unknown}`);
     if (typeof item.id !== "string" || !ID_PATTERN.test(item.id)) issue(entry, "id must match ^[a-z0-9][a-z0-9_-]{0,62}$");
@@ -51,7 +56,8 @@ export function parseAccounts(raw: string | undefined): Account[] {
     seen.add(item.id);
     if (item.label !== undefined && (typeof item.label !== "string" || !item.label.trim())) issue(entry, "label must be non-empty");
     if (typeof item.password !== "string" || !item.password) issue(entry, "password must be a non-empty string");
-    return { id: item.id, label: (item.label as string | undefined)?.trim() || item.id, password: item.password };
+    if (item.open !== undefined && typeof item.open !== "boolean") issue(entry, "open must be true or false");
+    return { id: item.id, label: (item.label as string | undefined)?.trim() || item.id, password: item.password, ...(item.open ? { open: true } : {}) };
   });
 }
 
@@ -103,6 +109,21 @@ export async function accountFromSession(cookie: string, accounts: Account[]) {
   const account = accounts.find((candidate) => candidate.id === id);
   if (!account) return null;
   return constantTimeEquals(cookie.slice(separator + 1), await sessionToken(account)) ? account : null;
+}
+
+/* A guest cookie is not a secret, because anyone may have one. It is checked
+ * against the configuration on every request, so closing an account ends its
+ * guest sessions. A real token is 64 hex digits and never equals this. */
+const GUEST_TOKEN = "guest";
+export function guestSessionValue(account: Account) { return `${account.id}.${GUEST_TOKEN}`; }
+
+/** Who a cookie lets the request act as: a signed-in account, a guest of an
+ *  open one, or null. */
+export async function actorFromSession(cookie: string, accounts: Account[]): Promise<Actor | null> {
+  const host = accounts.find((account) => account.open && cookie === guestSessionValue(account));
+  if (host) return { ...actorOf(host), guest: true };
+  const account = await accountFromSession(cookie, accounts);
+  return account && actorOf(account);
 }
 
 /** The account a sign-in submission proves, or null.

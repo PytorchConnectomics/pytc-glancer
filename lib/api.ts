@@ -810,6 +810,8 @@ async function routeApi(request: Request, db: D1Database, config: AppConfig, act
  * failure surfaced as a parser complaint about `<` rather than as what went
  * wrong. Answer the status here instead, and let the client show it. */
 export async function handleApi(request: Request, db: D1Database, config: AppConfig, actor: Actor, gcsKey?: string) {
+  // Refused here, ahead of every route, so a new one cannot forget it.
+  if (actor.guest && request.method !== "GET" && request.method !== "HEAD") return failure("read_only", "You are viewing without signing in. Sign in to make changes.", 403);
   try { return await routeApi(request, db, config, actor, gcsKey); }
   catch (error) {
     console.error("pytc_glancer: unhandled API error", error);

@@ -34,7 +34,7 @@ npm test
 
 | Variable | Meaning |
 |---|---|
-| `PYTC_GLANCER_ACCOUNTS` | `[{"id","label","password"}]`. Each account sees only its own studies. Unset, with no `PYTC_GLANCER_PASSWORD`, the server is open |
+| `PYTC_GLANCER_ACCOUNTS` | `[{"id","label","password"}]`. Each account sees only its own studies. With `"open": true`, anyone can view the account at `/<id>` without the password, but not change it; `/<id>?next=/study/…` links to one page. Unset, with no `PYTC_GLANCER_PASSWORD`, the server is open |
 | `PYTC_GLANCER_PASSWORD` | Older single-account form |
 | `PYTC_GLANCER_VIEWER_ORIGINS` | Viewers a link may use, and the sites allowed to read `/ng/` states. Default `https://neuroglancer-demo.appspot.com` |
 | `PYTC_GLANCER_PUBLIC_STATE` | `false` puts `/ng/<key>` behind sign-in. By default anyone holding a key can read that state, which shared links need |

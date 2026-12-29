@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 /** The account this browser is reading, as `/api/session` reports it. */
-export interface Session { id: string; label: string; }
+export interface Session { id: string; label: string; guest?: true; }
 
 /* Asked for at run time rather than rendered in, so signing in as another
  * account shows that account without a rebuild. `null` means the question has

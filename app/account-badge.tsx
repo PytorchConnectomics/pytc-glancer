@@ -10,7 +10,7 @@ export default function AccountBadge() {
 
   if (!session) return null;
   return <span className="account-badge">
-    <span className="account-name" title={`Signed in as ${session.id}`}>{session.label}</span>
-    <a href="/__logout">Sign out</a>
+    <span className="account-name" title={session.guest ? "Anyone can view this account. Sign in to make changes." : `Signed in as ${session.id}`}>{session.label}{session.guest && " (view only)"}</span>
+    {session.guest ? <a href="/__login">Sign in</a> : <a href="/__logout">Sign out</a>}
   </span>;
 }

@@ -3,7 +3,7 @@ import handler from "vinext/server/app-router-entry";
 import { handleApi } from "../lib/api";
 import { parseConfig } from "../lib/config";
 import { failure, json } from "../lib/http";
-import { DEFAULT_ACTOR, accountFromSession, accountsFromEnv, actorOf, authenticate, sessionValue, type Account } from "../lib/accounts";
+import { DEFAULT_ACTOR, accountsFromEnv, actorFromSession, authenticate, guestSessionValue, sessionValue, type Account, type Actor } from "../lib/accounts";
 import { env as workerEnv } from "cloudflare:workers";
 
 interface Env extends Cloudflare.Env {}
@@ -29,7 +29,7 @@ function escapeHtml(value: string) {
   return value.replace(/[&<>"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[character] as string);
 }
 
-function safeNext(value: string | null) { return value && value.startsWith("/") && !value.startsWith("//") ? value : "/"; }
+function safeNext(value: string | null) { return value && /^\/(?![\/\\])[^\x00-\x1f]*$/.test(value) ? value : "/"; }
 
 function cookieHeader(url: URL, value: string, maxAge: number) {
   const secure = url.hostname === "127.0.0.1" || url.hostname === "localhost" ? "" : " Secure;";
@@ -97,8 +97,8 @@ function loginPage(next: string, accounts: Account[], error?: string, suppliedAc
   });
 }
 
-/** Either the account this request acts as, or the response that asks for one. */
-async function gate(request: Request, url: URL, accounts: Account[]): Promise<{ account: Account } | { challenge: Response }> {
+/** Either who this request acts as, or the response that asks for one. */
+async function gate(request: Request, url: URL, accounts: Account[]): Promise<{ actor: Actor } | { challenge: Response }> {
   if (url.pathname === LOGOUT_PATH) {
     return { challenge: new Response(null, { status: 303, headers: { Location: LOGIN_PATH, "Cache-Control": "no-store", "Set-Cookie": cookieHeader(url, "", 0) } }) };
   }
@@ -113,8 +113,16 @@ async function gate(request: Request, url: URL, accounts: Account[]): Promise<{ 
     if (!account) return { challenge: loginPage(next, accounts, accounts.length === 1 ? "That password is not right." : "That account and password do not match.", suppliedAccount) };
     return { challenge: new Response(null, { status: 303, headers: { Location: next, "Cache-Control": "no-store", "Set-Cookie": cookieHeader(url, await sessionValue(account), SESSION_MAX_AGE) } }) };
   }
-  const account = await accountFromSession(readCookie(request, SESSION_COOKIE), accounts);
-  if (account) return { account };
+  const actor = await actorFromSession(readCookie(request, SESSION_COOKIE), accounts);
+  // An open account's own address signs a visitor in as its guest. Someone
+  // already signed in to it keeps that session, and with it the right to edit.
+  const host = request.method === "GET" ? accounts.find((account) => account.open && url.pathname === `/${account.id}`) : undefined;
+  if (host) {
+    const headers = new Headers({ Location: safeNext(url.searchParams.get("next")), "Cache-Control": "no-store" });
+    if (actor?.id !== host.id) headers.set("Set-Cookie", cookieHeader(url, guestSessionValue(host), SESSION_MAX_AGE));
+    return { challenge: new Response(null, { status: 303, headers }) };
+  }
+  if (actor) return { actor };
   if (request.method === "GET" && (request.headers.get("Accept") ?? "").includes("text/html")) return { challenge: loginPage(`${url.pathname}${url.search}`, accounts) };
   return { challenge: new Response(JSON.stringify({ error: "unauthorized", detail: "Sign in to this account to continue." }), { status: 401, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } }) };
 }
@@ -131,7 +139,7 @@ const worker = {
     if (startupAccounts.length && !publicState) {
       const result = await gate(request, url, startupAccounts);
       if ("challenge" in result) return result.challenge;
-      actor = actorOf(result.account);
+      actor = result.actor;
     }
     if (url.pathname.startsWith("/api/")) {
       // Inside the try with the dispatch: the panels read every /api/ answer as
